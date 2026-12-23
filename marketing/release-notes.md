@@ -41,6 +41,13 @@ O pacote **não inclui o ffmpeg**: instale-o (passo abaixo), senão o app abre m
 
 **Toca um vídeo por vez:** disparar um clipe em outra camada substitui o que está no ar. O que aparece em cinza ainda não está disponível.
 
+### 5. Advanced Output (mapeamento)
+Abra **Output > Advanced** para mapear a imagem: screens, slices, máscaras, warp pelos 4 cantos, test card e presets.
+
+**Ficou de fora:** Edge Blending e Black Level, warp em grade e Bezier, Polygon Slices, máscaras por slice no Input Selection, Delay, screen virtual como entrada de outra, NDI, Syphon/Spout, placas de captura, DMX, Input/Output Guides, opções de vista e importação de arquivos do Resolume.
+
+No Linux, muitos ambientes usam Alt+arrastar para mover a janela; para duplicar, use **Ctrl+D**.
+
 ### Formatos e limites
 - Testados pelo desenvolvimento, só no Linux (X11 virtual, sem placa de vídeo) e com vídeos sintéticos.
 - A fluidez pode ficar abaixo da do arquivo, principalmente sem placa de vídeo. Nos testes sem placa, esta interface ficou mais pesada que a versão anterior.

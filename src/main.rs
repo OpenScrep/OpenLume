@@ -68,6 +68,16 @@ fn atalhos(
 ) {
     let principal = principal.downgrade();
     cx.intercept_keystrokes(move |evento, window, cx| {
+        let editor = principal
+            .update(cx, |p, _| p.editor_de(window.window_handle()))
+            .ok()
+            .flatten();
+        if let Some(editor) = editor {
+            if editor.update(cx, |e, cx| e.tecla(&evento.keystroke, window, cx)) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         let na_saida = window.root::<Saida>().flatten().is_some();
         if !na_saida && window.window_handle() != janela {
             return;
@@ -175,6 +185,7 @@ fn main() {
                 janela.update(cx, |_, window, cx| {
                     principal.update(cx, |principal, cx| {
                         principal.atualizar_telas(window, cx);
+                        principal.iniciar_saidas(cx);
                         if let Some(arquivo) = arquivo {
                             principal.abrir(arquivo, window, cx);
                         }
@@ -194,8 +205,7 @@ fn main() {
                         .detach();
                         // Relógio da reprodução.
                         cx.spawn_in(window, async move |principal, cx| {
-                            while let Ok(espera) =
-                                principal.update_in(cx, |p, window, cx| p.avancar(window, cx))
+                            while let Ok(espera) = principal.update_in(cx, |p, _, cx| p.avancar(cx))
                             {
                                 cx.background_executor().timer(espera).await;
                             }

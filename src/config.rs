@@ -23,6 +23,11 @@ impl Default for Config {
 }
 
 fn arquivo() -> Option<PathBuf> {
+    Some(pasta_do_programa()?.join("config.txt"))
+}
+
+/// Onde ficam as preferências e a última configuração do Advanced Output.
+pub fn pasta_do_programa() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {
@@ -31,7 +36,46 @@ fn arquivo() -> Option<PathBuf> {
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
     };
-    Some(base?.join("openlume").join("config.txt"))
+    Some(base?.join("openlume"))
+}
+
+/// `Documentos/OpenLume/presets/screensetup`, como no Resolume.
+pub fn pasta_de_presets() -> Option<PathBuf> {
+    let casa = PathBuf::from(std::env::var_os(if cfg!(windows) {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    })?);
+    let documentos = documentos_do_sistema(&casa).unwrap_or_else(|| {
+        let em_portugues = casa.join("Documentos");
+        if em_portugues.is_dir() {
+            em_portugues
+        } else {
+            casa.join("Documents")
+        }
+    });
+    Some(documentos.join("OpenLume/presets/screensetup"))
+}
+
+/// No Linux, a pasta de documentos que o ambiente de trabalho configurou.
+fn documentos_do_sistema(casa: &std::path::Path) -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| casa.join(".config"));
+    let texto = std::fs::read_to_string(base.join("user-dirs.dirs")).ok()?;
+    let valor = texto
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("XDG_DOCUMENTS_DIR="))?
+        .trim_matches('"');
+    let caminho = match valor.strip_prefix("$HOME/") {
+        Some(resto) if !resto.is_empty() => casa.join(resto),
+        _ => PathBuf::from(valor),
+    };
+    (caminho.is_absolute() && caminho != casa).then_some(caminho)
 }
 
 impl Config {

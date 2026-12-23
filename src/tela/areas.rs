@@ -589,7 +589,7 @@ impl Principal {
             ),
             cx,
         );
-        let botao_saida = if self.saida.is_some() {
+        let botao_saida = if self.mapa.ligada() {
             botao_saida
                 .border_color(rgb(LIGADA))
                 .child(
@@ -605,7 +605,7 @@ impl Principal {
                 } else {
                     self.t("Saída em janela", "Output in a window").to_string()
                 })
-                .on_click(cx.listener(|p, _, window, cx| p.abrir_saida(None, window, cx)))
+                .on_click(cx.listener(|p, _, _, cx| p.abrir_saida(None, cx)))
         };
 
         // Prévia: o arquivo escolhido no Files ou o clipe selecionado.
@@ -1024,7 +1024,7 @@ impl Principal {
                 r.perdidos(std::time::Instant::now()),
             )
         });
-        let saida = if self.saida.is_some() {
+        let saida = if self.mapa.ligada() {
             self.t("● Saída ligada", "● Output on")
         } else {
             self.t("○ Saída desligada", "○ Output off")
@@ -1044,7 +1044,7 @@ impl Principal {
             .child(format!("OpenLume {}", env!("CARGO_PKG_VERSION")))
             .child(
                 div()
-                    .when(self.saida.is_some(), |d| d.text_color(rgb(LIGADA)))
+                    .when(self.mapa.ligada(), |d| d.text_color(rgb(LIGADA)))
                     .child(saida),
             )
             .children(self.apagao.then(|| {
@@ -1056,7 +1056,7 @@ impl Principal {
     }
 
     fn janela_de_ajuda(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let linhas: [(&str, &str); 7] = [
+        let linhas: [(&str, &str); 8] = [
             (
                 "Toca um vídeo por vez. Disparar um clipe em outra camada SUBSTITUI o vídeo que \
                  está no ar; as camadas ainda não se somam.",
@@ -1078,6 +1078,18 @@ impl Principal {
                  Ctrl+Shift+D: desliga a saída. Delete: limpa o clipe selecionado.",
                 "Space: blackout. Esc: closes the output. F on the output window: full screen. \
                  Ctrl+Shift+D: turns the output off. Delete: clears the selected clip.",
+            ),
+            (
+                "Output > Advanced: mapeamento por screens e slices, máscaras, warp pelos 4 \
+                 cantos e presets. Ainda não tem: Edge Blending e Black Level, warp em grade e \
+                 Bezier, Polygon Slices, máscaras por slice no Input Selection, Delay, screen \
+                 virtual como entrada de outra, NDI, Syphon/Spout, placas de captura, DMX, \
+                 guias, opções de vista e importação de arquivos do Resolume.",
+                "Output > Advanced: screens and slices mapping, masks, 4-corner warping and \
+                 presets. Not available yet: Edge Blending and Black Level, grid and Bezier \
+                 warping, Polygon Slices, per-slice masks in Input Selection, Delay, virtual \
+                 screen as input, NDI, Syphon/Spout, capture cards, DMX, guides, view options \
+                 and importing Resolume files.",
             ),
             (
                 "O que aparece em cinza ainda não está disponível. O vídeo sai sem áudio.",
@@ -1106,6 +1118,8 @@ impl Principal {
             .p_4()
             .w(px(520.))
             .max_h_full()
+            .id("painel-ajuda")
+            .overflow_y_scroll()
             .rounded_md()
             .bg(rgb(PAINEL))
             .border_1()
@@ -1146,18 +1160,16 @@ fn altura_da_grade(livre: f32, fracao: f32) -> f32 {
 impl Render for Principal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Sem saída aberta, o monitor é a janela medida.
-        if self.saida.is_none()
+        if !self.mapa.ligada()
             && self.monitor.imagem.is_some()
             && let Some(ativo) = &self.no_ar
         {
             ativo.reproducao.contador.desenhou(self.monitor.numero);
         }
         // Com a saída aberta, os números são os dela.
-        if let (Some(saida), Some(ativo)) = (self.saida, &self.no_ar) {
+        if let Some(ativo) = &self.no_ar {
             let contador = ativo.reproducao.contador.clone();
-            saida
-                .update(cx, |saida, _, _| saida.contador = contador)
-                .ok();
+            self.mapa.contar_em(contador, cx);
         }
 
         let area = window.viewport_size();
@@ -1234,31 +1246,36 @@ impl Render for Principal {
                 ),
             );
 
-        let aviso = self.aviso.clone().map(|aviso| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .bg(rgb(PAINEL))
-                .text_color(rgb(ERRO))
-                .child(Icon::new(IconName::TriangleAlert))
-                .child(div().flex_1().min_w_0().child(aviso))
-                .child(
-                    self.botao(
-                        "fechar-aviso",
-                        ("Fecha o aviso.", "Dismisses the message."),
-                        cx,
+        let aviso = self
+            .aviso
+            .clone()
+            .or_else(|| self.mapa.aviso.clone())
+            .map(|aviso| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .bg(rgb(PAINEL))
+                    .text_color(rgb(ERRO))
+                    .child(Icon::new(IconName::TriangleAlert))
+                    .child(div().flex_1().min_w_0().child(aviso))
+                    .child(
+                        self.botao(
+                            "fechar-aviso",
+                            ("Fecha o aviso.", "Dismisses the message."),
+                            cx,
+                        )
+                        .child("X")
+                        .on_click(cx.listener(|p, _, _, cx| {
+                            p.aviso = None;
+                            p.mapa.aviso = None;
+                            cx.notify();
+                        })),
                     )
-                    .child("X")
-                    .on_click(cx.listener(|p, _, _, cx| {
-                        p.aviso = None;
-                        cx.notify();
-                    })),
-                )
-        });
+            });
 
         let menu = self.barra_de_menu(cx);
         let status = self.status();

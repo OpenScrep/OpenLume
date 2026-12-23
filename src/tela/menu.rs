@@ -193,6 +193,7 @@ impl Principal {
                 )
             })
             .collect();
+        let teste = self.mapa.teste;
         let saida = self.menu_de(
             "Output",
             cx,
@@ -200,8 +201,9 @@ impl Principal {
                 let t = |pt: &'static str, en: &'static str| if ingles { en } else { pt };
                 for (i, rotulo) in telas.iter().enumerate() {
                     menu = menu.item(item(p, rotulo.clone(), move |p, w, cx| {
+                        let _ = w;
                         p.fechar_saida(cx);
-                        p.abrir_saida(Some(i), w, cx);
+                        p.abrir_saida(Some(i), cx);
                     }));
                 }
                 menu.item(item(
@@ -216,8 +218,9 @@ impl Principal {
                     t("Identificar telas", "Identify screens"),
                     ingles,
                 ))
-                .item(indisponivel(t("Padrão de teste", "Test pattern"), ingles))
-                .item(indisponivel("Advanced Output", ingles))
+                .separator()
+                .item(item(p, "Advanced", |p, _, cx| p.abrir_avancado(cx)))
+                .item(item(p, "Show Test Card", |p, _, cx| p.alternar_teste(cx)).checked(teste))
             }),
         );
         let atalhos = self.menu_de(

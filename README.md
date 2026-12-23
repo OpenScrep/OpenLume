@@ -2,7 +2,7 @@
 
 O projeto está em fase inicial.
 
-Hoje o aplicativo tem a primeira entrega da interface: grade de clipes (3 camadas por 8 colunas), monitores, opacidade, play/pause/loop, navegador de arquivos, apagão e saída em tela cheia numa segunda tela. Toca um vídeo por vez. Ainda não há áudio, mistura, efeitos nem mapeamento; o que não funciona aparece em cinza. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
+Hoje o aplicativo tem a primeira entrega da interface: grade de clipes (3 camadas por 8 colunas), monitores, opacidade, play/pause/loop, navegador de arquivos, apagão e saída em tela cheia numa segunda tela. Toca um vídeo por vez. Há mapeamento de saída em **Output > Advanced** (screens, slices, máscaras, warp pelos 4 cantos e presets; veja [docs/advanced-output.md](docs/advanced-output.md)). Ainda não há áudio, mistura nem efeitos; o que não funciona aparece em cinza. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
 
 Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GPUI Kit](https://github.com/longbridge/gpui-kit) (versão fixada em 1.1.0).
 

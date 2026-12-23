@@ -1,7 +1,10 @@
-//! Motor: decodificação, relógio de reprodução, grade de clipes e monitores.
-//! Não conhece a interface.
+//! Motor: decodificação, relógio de reprodução, grade de clipes, monitores e o
+//! mapeamento do Advanced Output. Não conhece a interface.
 
+pub mod avancada;
 pub mod composicao;
+pub mod geometria;
+pub mod mapa;
 pub mod reproducao;
 pub mod telas;
 pub mod video;

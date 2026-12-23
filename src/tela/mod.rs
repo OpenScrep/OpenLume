@@ -1,8 +1,10 @@
 //! Janela principal: estado da tela e as ações do operador.
 
 mod areas;
+pub mod avancado;
 mod menu;
 pub mod saida;
+mod saidas;
 pub mod tema;
 
 use std::path::PathBuf;
@@ -13,9 +15,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::{
-    AppContext as _, Bounds, Context, Entity, Focusable as _, PathPromptOptions, RenderImage,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, point, px,
-    size,
+    AppContext as _, Context, Entity, Focusable as _, PathPromptOptions, RenderImage, Subscription,
+    Window,
 };
 
 use crate::config::Config;
@@ -23,7 +24,7 @@ use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, Grade, listar_pasta};
 use crate::motor::reproducao::{Passo, Reproducao};
 use crate::motor::telas;
 use crate::motor::video::{self, Erro, Info};
-use saida::{Quadro, Saida};
+use saida::Quadro;
 
 /// Tempo máximo para o primeiro quadro aparecer no modo de medição.
 const ESPERA_PRIMEIRO_QUADRO: Duration = Duration::from_secs(20);
@@ -66,8 +67,7 @@ pub struct Principal {
     /// Último quadro decodificado e o que o monitor de saída mostra.
     quadro: Quadro,
     monitor: Quadro,
-    saida: Option<WindowHandle<Saida>>,
-    abrindo_saida: bool,
+    mapa: saidas::Saidas,
     /// Imagens de vídeo que podem estar no atlas do GPUI.
     imagens: Vec<Arc<RenderImage>>,
     telas: Vec<telas::Tela>,
@@ -162,8 +162,7 @@ impl Principal {
             apagao: false,
             quadro: Quadro::default(),
             monitor: Quadro::default(),
-            saida: None,
-            abrindo_saida: false,
+            mapa: saidas::Saidas::novo(),
             imagens: Vec::new(),
             telas: Vec::new(),
             aviso: None,
@@ -533,15 +532,7 @@ impl Principal {
     /// Manda o quadro atual para a saída e para o monitor.
     fn publicar(&mut self, cx: &mut Context<Self>) {
         self.quadro.opacidade = self.opacidade();
-        if let Some(saida) = self.saida {
-            let copia = self.quadro.clone();
-            saida
-                .update(cx, |saida, _, cx| {
-                    saida.quadro = copia;
-                    cx.notify();
-                })
-                .ok();
-        }
+        self.distribuir(cx);
         self.monitor = self.quadro.clone();
         cx.notify();
         self.soltar_imagens_antigas(cx);
@@ -551,15 +542,13 @@ impl Principal {
     fn soltar_imagens_antigas(&mut self, cx: &mut Context<Self>) {
         let no_monitor = self.monitor.imagem.clone();
         let atual = self.quadro.imagem.clone();
-        let na_saida = self
-            .saida
-            .and_then(|s| s.read_with(cx, |s, _| s.quadro.imagem.clone()).ok())
-            .flatten();
+        let mapa = &self.mapa;
         let mut antigas = Vec::new();
         self.imagens.retain(|imagem| {
-            let em_uso = [&no_monitor, &atual, &na_saida]
+            let em_uso = [&no_monitor, &atual]
                 .into_iter()
                 .flatten()
+                .chain(mapa.imagens_em_uso())
                 .any(|a| a.id == imagem.id);
             if !em_uso {
                 antigas.push(imagem.clone());
@@ -589,16 +578,7 @@ impl Principal {
             numero: self.numero,
             opacidade: self.opacidade(),
         };
-        let mut com_saida = false;
-        if let Some(saida) = self.saida {
-            let copia = self.quadro.clone();
-            com_saida = saida
-                .update(cx, |saida, _, cx| {
-                    saida.quadro = copia;
-                    cx.notify();
-                })
-                .is_ok();
-        }
+        let com_saida = self.distribuir(cx);
         if !com_saida || self.numero >= self.monitor.numero + passo {
             self.monitor = self.quadro.clone();
             cx.notify();
@@ -607,10 +587,21 @@ impl Principal {
     }
 
     /// Avança o vídeo. Devolve quanto esperar até a próxima chamada.
-    pub fn avancar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Duration {
+    pub fn avancar(&mut self, cx: &mut Context<Self>) -> Duration {
+        self.receber_mapa(cx);
+        let espera = self.tocar_relogio(cx);
+        // Com um quadro sendo mapeado, volta logo para buscá-lo.
+        if self.mapa.pendente() {
+            espera.min(Duration::from_millis(2))
+        } else {
+            espera
+        }
+    }
+
+    fn tocar_relogio(&mut self, cx: &mut Context<Self>) -> Duration {
         const POUCO: Duration = Duration::from_millis(2);
         let agora = Instant::now();
-        if self.abrindo_saida {
+        if self.mapa.abrindo() {
             return POUCO;
         }
         if let Some((segundos, aberto_em)) = self.medicao {
@@ -637,7 +628,7 @@ impl Principal {
                     // Na medição, a saída abre com o vídeo já pronto.
                     self.mostrar(dados, cx);
                     if std::mem::take(&mut self.abrir_saida_ao_tocar) {
-                        self.abrir_saida(None, window, cx);
+                        self.abrir_saida(None, cx);
                     }
                     cx.notify();
                     return POUCO;
@@ -706,12 +697,11 @@ impl Principal {
             .inicio
             .map_or(0.0, |inicio| (agora - inicio).as_secs_f64());
         let exibidos = reproducao.contador.total();
-        let cheia = self
-            .saida
-            .and_then(|s| s.update(cx, |_, w, _| w.is_fullscreen()).ok());
+        let cheia = self.mapa.tela_cheia(cx);
+        let mapa = self.mapa.media_ms();
         println!(
             "medida fps_origem={:.2} fps_exibido={:.2} quadros_exibidos={exibidos} \
-             quadros_perdidos={} segundos={segundos:.2} resolucao={}x{} saida={}",
+             quadros_perdidos={} segundos={segundos:.2} resolucao={}x{} saida={}{}",
             reproducao.info.fps,
             exibidos as f64 / segundos.max(0.001),
             reproducao.perdidos(agora),
@@ -722,6 +712,7 @@ impl Principal {
                 Some(false) => "janela",
                 None => "nao",
             },
+            mapa.map_or_else(String::new, |ms| format!(" mapa_ms={ms:.1}")),
         );
         if exibidos == 0 {
             eprintln!("Erro: nenhum quadro foi exibido.");
@@ -807,120 +798,6 @@ impl Principal {
         })
         .detach();
         cx.notify();
-    }
-
-    // --- Saída ----------------------------------------------------------
-
-    pub fn atualizar_telas(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let novas = telas::listar(window, cx);
-        if novas.len() != self.telas.len() {
-            cx.notify();
-        }
-        self.telas = novas;
-        if let Some(saida) = self.saida {
-            saida
-                .update(cx, |_, window, _| telas::esconder_ponteiro(window))
-                .ok();
-        }
-    }
-
-    fn segunda_tela(&self) -> Option<telas::Tela> {
-        if self.telas.iter().any(|t| t.da_janela) {
-            self.telas.iter().find(|t| !t.da_janela).copied()
-        } else {
-            self.telas.get(1).copied()
-        }
-    }
-
-    /// Abre a saída no monitor `indice`, ou no que não é o da janela principal.
-    pub fn abrir_saida(
-        &mut self,
-        indice: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.saida.is_some() || self.abrindo_saida {
-            return;
-        }
-        self.abrindo_saida = true;
-        self.atualizar_telas(window, cx);
-        let destino = telas::posicionamento_possivel(window)
-            .then(|| match indice {
-                Some(i) => self.telas.get(i).copied(),
-                None => self.segunda_tela(),
-            })
-            .flatten();
-        let area = match destino {
-            Some(tela) => Bounds::new(
-                point(px(tela.x + 40.), px(tela.y + 40.)),
-                size(px(tela.largura / 2.), px(tela.altura / 2.)),
-            ),
-            None => Bounds::centered(None, size(px(640.), px(360.)), cx),
-        };
-        let titulo = self.t("OpenLume: saída", "OpenLume: output").to_string();
-        let opcoes = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(area)),
-            display_id: destino.and_then(|t| t.id),
-            titlebar: Some(TitlebarOptions {
-                title: Some(titulo.clone().into()),
-                ..Default::default()
-            }),
-            app_id: Some("openlume".into()),
-            inactive_frame_interval: None,
-            ..Default::default()
-        };
-        let quadro = self.quadro.clone();
-        let contador = self
-            .no_ar
-            .as_ref()
-            .map(|a| a.reproducao.contador.clone())
-            .unwrap_or_default();
-        let aberta = cx.open_window(opcoes, move |window, cx| {
-            window.set_window_title(&titulo);
-            if let Some(tela) = destino {
-                window.on_next_frame(move |window, _| {
-                    telas::mover_para(window, &tela);
-                    window.toggle_fullscreen();
-                });
-            }
-            cx.new(|_| Saida { quadro, contador })
-        });
-        cx.spawn(async move |principal, cx| {
-            let aberta = aberta.await;
-            principal
-                .update(cx, |p, cx| {
-                    p.abrindo_saida = false;
-                    match aberta {
-                        Ok(saida) => p.saida = Some(saida),
-                        Err(erro) => {
-                            let texto = p.t(
-                                "Não foi possível abrir a saída:",
-                                "Could not open the output:",
-                            );
-                            p.aviso = Some(format!("{texto} {erro}"));
-                        }
-                    }
-                    cx.notify();
-                })
-                .ok();
-        })
-        .detach();
-        cx.notify();
-    }
-
-    pub fn fechar_saida(&mut self, cx: &mut Context<Self>) {
-        if let Some(saida) = self.saida.take() {
-            saida.update(cx, |_, window, _| window.remove_window()).ok();
-            cx.notify();
-        }
-    }
-
-    /// A janela de saída foi fechada pelo sistema.
-    pub fn saida_fechada(&mut self, id: gpui_kit::WindowId, cx: &mut Context<Self>) {
-        if self.saida.is_some_and(|s| s.window_id() == id) {
-            self.saida = None;
-            cx.notify();
-        }
     }
 
     // --- Teclado --------------------------------------------------------
