@@ -32,7 +32,8 @@ files=("$name/bin/ffmpeg$ext" "$name/bin/ffprobe$ext")
 if [ "$os" = linux ]; then
   tar -xJf "$tmp/$file" -C "$tmp" "${files[@]}"
 else
-  unzip -q "$tmp/$file" "${files[@]}" -d "$tmp"
+  # O Git Bash do runner não tem unzip; o 7z está no PATH.
+  7z x -y -o"$tmp" "$tmp/$file" "${files[@]}" >/dev/null
 fi
 
 mkdir -p "$dest"

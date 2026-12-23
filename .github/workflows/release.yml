@@ -136,7 +136,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          cache-on-failure: true
+          # Só salva cache de build completo: um parcial ficaria preso na mesma chave.
+          cache-on-failure: false
 
       - name: Build
         run: cargo build --release --locked
@@ -208,7 +209,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          cache-on-failure: true
+          # Só salva cache de build completo: um parcial ficaria preso na mesma chave.
+          cache-on-failure: false
 
       - name: Build
         run: cargo build --release --locked
