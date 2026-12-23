@@ -19,7 +19,7 @@ use gpui_kit::{
 use super::Principal;
 use super::tema::*;
 use crate::config::Config;
-use crate::motor::composicao::{CAMADAS, COLUNAS, Celula};
+use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, pasta_acima};
 
 const CELULA_L: f32 = 116.;
 const MINIATURA_A: f32 = 62.;
@@ -890,7 +890,7 @@ impl Principal {
             .child(self.inativo("aba-effects", "Effects"))
             .child(self.inativo("aba-sources", "Sources"));
 
-        let acima = self.pasta.parent().map(PathBuf::from);
+        let acima = pasta_acima(&self.pasta);
         let caminho = div()
             .flex()
             .items_center()
@@ -910,7 +910,11 @@ impl Principal {
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(secundario(self.pasta.display().to_string())),
+                    .child(secundario(if self.pasta.as_os_str().is_empty() {
+                        self.t("Unidades", "Drives").to_string()
+                    } else {
+                        self.pasta.display().to_string()
+                    })),
             );
 
         let mut lista = div()
@@ -922,9 +926,10 @@ impl Principal {
             .overflow_y_scroll();
         // Pastas muito grandes: mostra o começo para a tela não travar.
         for (i, (item, pasta)) in self.itens.iter().take(300).enumerate() {
+            // Uma unidade (`D:\`) não tem nome de arquivo: mostra o caminho.
             let nome: SharedString = item
                 .file_name()
-                .unwrap_or_default()
+                .unwrap_or(item.as_os_str())
                 .to_string_lossy()
                 .into_owned()
                 .into();

@@ -147,7 +147,7 @@ jobs:
           test "$(target/release/openlume --version)" = "OpenLume $VERSION"
           name="openlume-$VERSION-linux-x86_64"
           mkdir -p "dist/$name"
-          cp target/release/openlume README.md "dist/$name/"
+          cp target/release/openlume README.md assets/LICENCAS.md "dist/$name/"
           strip "dist/$name/openlume"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
@@ -227,7 +227,7 @@ jobs:
         run: |
           name="openlume-$VERSION-windows-x86_64"
           mkdir -p "dist/$name"
-          cp target/release/openlume.exe README.md "dist/$name/"
+          cp target/release/openlume.exe README.md assets/LICENCAS.md "dist/$name/"
           cd dist && 7z a -tzip "$name.zip" "$name"
 
       - name: Teste de reprodução de vídeo
@@ -288,9 +288,9 @@ jobs:
       - name: Montar anexos e notas
         run: |
           python3 scripts/gen-marketing.py in/meta/changes.md textos
-          mkdir assets
-          cp in/linux/*.tar.gz in/windows/*.zip in/meta/CHANGELOG.md assets/
-          cp textos/anuncio.md "assets/openlume-$VERSION-anuncio-rascunho.md"
+          mkdir anexos
+          cp in/linux/*.tar.gz in/windows/*.zip in/meta/CHANGELOG.md anexos/
+          cp textos/anuncio.md "anexos/openlume-$VERSION-anuncio-rascunho.md"
 
           cp textos/release-notes.md notas.md
           video() { # sistema, resultado, log
@@ -311,7 +311,7 @@ jobs:
             fi
           } >> notas.md
 
-          (cd assets && sha256sum -- * > SHA256SUMS)
+          (cd anexos && sha256sum -- * > SHA256SUMS)
 
       - name: Criar release
         env:
@@ -319,10 +319,10 @@ jobs:
         run: |
           # Se a release da versão já existir, completa os anexos em vez de falhar.
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "v$VERSION" assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "v$VERSION" anexos/* --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --notes-file notas.md
           else
-            gh release create "v$VERSION" assets/* \
+            gh release create "v$VERSION" anexos/* \
               --repo "$GITHUB_REPOSITORY" --target "$SHA" \
               --title "OpenLume $VERSION (teste)" --notes-file notas.md --prerelease
           fi

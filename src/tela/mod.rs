@@ -365,11 +365,15 @@ impl Principal {
             self.proximo = None;
         }
         if self.no_ar.as_ref().is_some_and(|a| a.celula.0 == camada) {
-            self.no_ar = None;
-            self.quadro = Quadro::default();
-            self.publicar(cx);
+            self.tirar_do_ar(cx);
         }
         cx.notify();
+    }
+
+    fn tirar_do_ar(&mut self, cx: &mut Context<Self>) {
+        self.no_ar = None;
+        self.quadro = Quadro::default();
+        self.publicar(cx);
     }
 
     fn limpar(&mut self, celula: Celula, cx: &mut Context<Self>) {
@@ -671,8 +675,8 @@ impl Principal {
                 }
             }
             Passo::Falhou(erro) => {
-                let camada = ativo.celula.0;
-                self.ejetar(camada, cx);
+                // Só o que falhou sai do ar; um disparo já pedido continua.
+                self.tirar_do_ar(cx);
                 self.parou(erro, cx);
                 POUCO
             }

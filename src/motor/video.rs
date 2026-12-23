@@ -209,7 +209,8 @@ pub enum Mensagem {
 
 /// Um `ffmpeg` tocando em repetição. Ao ser descartado, o processo é encerrado.
 pub struct Decodificador {
-    processo: Child,
+    /// `None` só no decodificador falso dos testes.
+    processo: Option<Child>,
     pub quadros: Receiver<Mensagem>,
 }
 
@@ -264,14 +265,28 @@ impl Decodificador {
             let _ = envio.send(Mensagem::Fim(erro));
         });
 
-        Ok(Self { processo, quadros })
+        Ok(Self {
+            processo: Some(processo),
+            quadros,
+        })
+    }
+
+    /// Sem ffmpeg: os quadros vêm do teste.
+    #[cfg(test)]
+    pub fn falso(quadros: Receiver<Mensagem>) -> Self {
+        Self {
+            processo: None,
+            quadros,
+        }
     }
 }
 
 impl Drop for Decodificador {
     fn drop(&mut self) {
-        let _ = self.processo.kill();
-        let _ = self.processo.wait();
+        if let Some(processo) = &mut self.processo {
+            let _ = processo.kill();
+            let _ = processo.wait();
+        }
     }
 }
 

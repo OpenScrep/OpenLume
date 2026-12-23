@@ -60,7 +60,13 @@ impl Reproducao {
         repetir: bool,
     ) -> Result<Self, Erro> {
         let decodificador = Decodificador::iniciar(caminho, &info, tamanho)?;
-        let mut reproducao = Self {
+        let mut reproducao = Self::com(info, tamanho, decodificador);
+        reproducao.repetir(repetir);
+        Ok(reproducao)
+    }
+
+    fn com(info: Info, tamanho: (u32, u32), decodificador: Decodificador) -> Self {
+        Self {
             info,
             tamanho,
             decodificador,
@@ -71,18 +77,27 @@ impl Reproducao {
             contador: Contador::default(),
             amostra: (Instant::now(), 0),
             fps_exibido: 0.0,
-        };
-        reproducao.repetir(repetir);
-        Ok(reproducao)
+        }
     }
 
     /// Liga ou desliga a repetição. Sem ela, o clipe para no fim do ciclo atual.
     pub fn repetir(&mut self, repetir: bool) {
+        self.repetir_em(repetir, Instant::now());
+    }
+
+    fn repetir_em(&mut self, repetir: bool, agora: Instant) {
+        let estava_parado = self.terminou();
         self.parar_em = self
             .info
             .duracao
             .filter(|_| !repetir)
             .map(|d| fim_do_ciclo(self.consumidos, (d * self.info.fps).round() as u64));
+        // Voltando a tocar um clipe parado: o tempo parado não conta, senão os
+        // quadros "atrasados" sairiam todos de uma vez, acelerados.
+        if estava_parado && !self.terminou() && self.inicio.is_some() {
+            let tocado = Duration::from_secs_f64(self.consumidos as f64 / self.info.fps);
+            self.inicio = self.pausado_em.unwrap_or(agora).checked_sub(tocado);
+        }
     }
 
     /// Chegou ao fim sem repetição.
@@ -174,12 +189,44 @@ fn fim_do_ciclo(consumidos: u64, ciclo: u64) -> u64 {
 
 #[cfg(test)]
 mod testes {
-    use super::fim_do_ciclo;
+    use super::*;
 
     #[test]
     fn para_no_fim_do_ciclo_atual() {
         assert_eq!(fim_do_ciclo(0, 240), 240);
         assert_eq!(fim_do_ciclo(100, 240), 240);
         assert_eq!(fim_do_ciclo(241, 240), 480);
+    }
+
+    #[test]
+    fn religar_o_loop_nao_acelera() {
+        let (envio, quadros) = std::sync::mpsc::channel();
+        let info = Info {
+            largura: 2,
+            altura: 2,
+            taxa: "10/1".into(),
+            fps: 10.0,
+            duracao: Some(1.0),
+        };
+        let mut clipe = Reproducao::com(info, (2, 2), Decodificador::falso(quadros));
+        let enviar = |n| {
+            for _ in 0..n {
+                envio.send(Mensagem::Quadro(vec![0; 16])).unwrap();
+            }
+        };
+        let t0 = Instant::now() + Duration::from_secs(100);
+        clipe.repetir_em(false, t0);
+        enviar(10);
+        clipe.avancar(t0);
+        clipe.avancar(t0 + Duration::from_secs(2));
+        assert!(clipe.terminou());
+
+        let depois = t0 + Duration::from_secs(60);
+        clipe.repetir_em(true, depois);
+        enviar(5);
+        clipe.avancar(depois);
+        assert!(clipe.consumidos <= 11, "consumiu {}", clipe.consumidos);
+        clipe.avancar(depois + Duration::from_millis(250));
+        assert!((12..=13).contains(&clipe.consumidos));
     }
 }

@@ -63,6 +63,14 @@ pub fn parece_video(caminho: &std::path::Path) -> bool {
 
 /// Pastas e vídeos de uma pasta, pastas primeiro, sem arquivos ocultos.
 pub fn listar_pasta(pasta: &std::path::Path) -> Vec<(PathBuf, bool)> {
+    // No Windows, o caminho vazio é a lista de unidades.
+    #[cfg(windows)]
+    if pasta.as_os_str().is_empty() {
+        return unidades(unsafe { GetLogicalDrives() })
+            .into_iter()
+            .map(|u| (u, true))
+            .collect();
+    }
     let Ok(itens) = std::fs::read_dir(pasta) else {
         return Vec::new();
     };
@@ -80,9 +88,42 @@ pub fn listar_pasta(pasta: &std::path::Path) -> Vec<(PathBuf, bool)> {
     lista
 }
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    /// Um bit por unidade presente (A = 0). Não acessa os discos.
+    fn GetLogicalDrives() -> u32;
+}
+
+#[cfg(any(windows, test))]
+fn unidades(mascara: u32) -> Vec<PathBuf> {
+    (b'A'..=b'Z')
+        .enumerate()
+        .filter(|(i, _)| mascara & (1 << i) != 0)
+        .map(|(_, letra)| PathBuf::from(format!("{}:\\", letra as char)))
+        .collect()
+}
+
+/// Para onde o botão "subir pasta" leva. No Windows, acima da raiz de uma
+/// unidade fica a lista de unidades (caminho vazio).
+pub fn pasta_acima(pasta: &std::path::Path) -> Option<PathBuf> {
+    match pasta.parent() {
+        Some(acima) => Some(acima.to_path_buf()),
+        None => (cfg!(windows) && !pasta.as_os_str().is_empty()).then(PathBuf::new),
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn lista_as_unidades_presentes() {
+        assert_eq!(
+            unidades(0b1100),
+            [PathBuf::from("C:\\"), PathBuf::from("D:\\")]
+        );
+    }
 
     #[test]
     fn coluna_dispara_a_camada_mais_alta() {
