@@ -44,15 +44,24 @@ O pacote **não inclui o ffmpeg**: instale-o (passo abaixo), senão o app abre m
 ### 5. Advanced Output (mapeamento)
 Abra **Output > Advanced** para mapear a imagem: screens, slices, máscaras, warp pelos 4 cantos, test card e presets. Projetor desconectado suspende a saída e ela volta ao reconectar; depois de **Ctrl+Shift+D**, só religa quando você pedir.
 
-**Ficou de fora:** Edge Blending e Black Level, warp em grade e Bezier, Polygon Slices, máscaras por slice no Input Selection, Delay, screen virtual como entrada de outra, NDI, Syphon/Spout, placas de captura, DMX, Input/Output Guides, opções de vista e importação de arquivos do Resolume.
+**Ficou de fora:** Edge Blending e Black Level, warp em grade e Bezier, Polygon Slices, máscaras por slice no Input Selection, Delay, screen virtual como entrada de outra, NDI, Syphon/Spout, placas de captura, DMX, Input/Output Guides, opções de vista e importação de arquivos de outros programas.
 
 No Linux, muitos ambientes usam Alt+arrastar para mover a janela; para duplicar, use **Ctrl+D**.
 
+### 6. Como testar o Advanced Output
+1. Abra um vídeo e entre em **Output > Advanced**. Deve aparecer uma screen com uma slice.
+2. Ligue o **Test Card**. Em **Output Transformation**, arraste a slice e, em **Edit Points**, os 4 cantos.
+3. Adicione uma máscara e experimente **Invert**.
+4. Com um projetor ou segundo monitor, escolha-o em **Device**. Desconecte e reconecte para ver a saída suspender e voltar.
+5. **Ctrl+Shift+D** desliga as saídas. Salve em **Preset > Save As**, feche e abra o programa: a configuração deve voltar.
+
+Se algo falhar, diga o sistema, o tamanho das telas e o que você fez antes.
+
 ### Formatos e limites
-- Testados pelo desenvolvimento, só no Linux (X11 virtual, sem placa de vídeo) e com vídeos sintéticos.
+- Testes de vídeo com material sintético, em máquinas virtuais sem placa de vídeo.
 - A fluidez pode ficar abaixo da do arquivo, principalmente sem placa de vídeo. Nos testes sem placa, esta interface ficou mais pesada que a versão anterior.
 - **Disparo do clipe:** pode levar mais que os 0,2 s planejados (cerca de 0,3 s nos testes sem placa de vídeo). Esta versão ainda não atende essa meta.
 - Em tela 1366×768 com escala de 150%, é preciso rolar a grade para ver a camada 1.
 - A grade de clipes não é salva ao fechar o programa. O monitor de prévia mostra uma imagem parada. Não há áudio.
-- Windows e projetor físico: **não testados**.
+- Windows: testes automáticos, abertura do programa e da janela Advanced Output conferidos em máquina virtual (1024x768). **Não testado:** uso completo no Windows (inclusive mapeamento com vídeo), segunda tela, projetor real, GPU (placa de vídeo) e Wayland.
 - No Linux, o botão **Abrir vídeo** usa o `xdg-desktop-portal`, presente nos ambientes de trabalho comuns. Sem ele, arraste o arquivo ou use a linha de comando.
