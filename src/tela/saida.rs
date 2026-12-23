@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use gpui_kit::{
     Context, IntoElement, ObjectFit, ParentElement as _, Render, RenderImage, Styled as _,
-    StyledImage as _, Window, div, img, px, rgb,
+    StyledImage as _, Window, div, img, px, rgb, size,
 };
 
+use crate::motor::avancada::area_da_composicao;
 use crate::motor::reproducao::Contador;
 
 /// O que uma janela está mostrando agora.
@@ -15,6 +16,9 @@ pub struct Quadro {
     pub imagem: Option<Arc<RenderImage>>,
     pub numero: u64,
     pub opacidade: f32,
+    /// A imagem é o quadro do vídeo, ainda por enquadrar na composição; a
+    /// mapeada já vem do tamanho da screen.
+    pub composicao: bool,
 }
 
 pub struct Saida {
@@ -29,7 +33,13 @@ impl Render for Saida {
         }
         // O tamanho é calculado aqui: com `size_full` a imagem seguia só a
         // largura e era cortada quando a proporção diferia da tela.
-        let area = window.viewport_size();
+        let mut area = window.viewport_size();
+        if self.quadro.composicao {
+            let caixa =
+                area_da_composicao(f32::from(area.width).into(), f32::from(area.height).into())
+                    .caixa();
+            area = size(px(caixa.l as f32), px(caixa.a as f32));
+        }
         let opacidade = self.quadro.opacidade;
         let imagem = self.quadro.imagem.clone().map(|imagem| {
             let tamanho = imagem.size(0);

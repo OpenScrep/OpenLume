@@ -42,7 +42,7 @@ O pacote **não inclui o ffmpeg**: instale-o (passo abaixo), senão o app abre m
 **Toca um vídeo por vez:** disparar um clipe em outra camada substitui o que está no ar. O que aparece em cinza ainda não está disponível.
 
 ### 5. Advanced Output (mapeamento)
-Abra **Output > Advanced** para mapear a imagem: screens, slices, máscaras, warp pelos 4 cantos, test card e presets.
+Abra **Output > Advanced** para mapear a imagem: screens, slices, máscaras, warp pelos 4 cantos, test card e presets. Projetor desconectado suspende a saída e ela volta ao reconectar; depois de **Ctrl+Shift+D**, só religa quando você pedir.
 
 **Ficou de fora:** Edge Blending e Black Level, warp em grade e Bezier, Polygon Slices, máscaras por slice no Input Selection, Delay, screen virtual como entrada de outra, NDI, Syphon/Spout, placas de captura, DMX, Input/Output Guides, opções de vista e importação de arquivos do Resolume.
 

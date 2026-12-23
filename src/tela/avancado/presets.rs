@@ -60,7 +60,7 @@ impl Editor {
     fn usar_preset(&mut self, nome: Option<String>) {
         if let Some(caminho) = arquivo_do_nome() {
             // Só o rótulo depende disto: se não gravar, o menu pede o nome de novo.
-            let _ = std::fs::write(caminho, nome.as_deref().unwrap_or(""));
+            let _ = config::gravar(&caminho, nome.as_deref().unwrap_or(""));
         }
         self.preset = nome;
     }
@@ -68,7 +68,7 @@ impl Editor {
     fn gravar_preset(&mut self, nome: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let pasta = config::pasta_de_presets().ok_or("No documents folder.")?;
         std::fs::create_dir_all(&pasta)
-            .and_then(|()| std::fs::write(arquivo(&pasta, nome), self.config(cx).xml()))
+            .and_then(|()| config::gravar(&arquivo(&pasta, nome), &self.config(cx).xml()))
             .map_err(|e| format!("Could not save: {e}"))?;
         self.usar_preset(Some(nome.to_string()));
         self.aviso = Some(format!("Preset saved: {nome}"));
@@ -92,7 +92,7 @@ impl Editor {
         let lido = config::pasta_de_presets()
             .and_then(|p| std::fs::read_to_string(arquivo(&p, nome)).ok())
             .and_then(|t| Avancada::de_xml(&t));
-        let Some(mut nova) = lido else {
+        let Some(nova) = lido else {
             self.aviso = Some(format!("Invalid preset file: {nome}"));
             cx.notify();
             return;
@@ -110,10 +110,9 @@ impl Editor {
             .filter_map(|s| s.monitor.filter(|m| !presentes.contains(m)))
             .map(|m| rotulo_do_monitor(&m))
             .collect();
-        nova.conferir_monitores(&presentes);
         self.aviso = (!ausentes.is_empty()).then(|| {
             format!(
-                "Missing display ({}). Screen is now Virtual.",
+                "Missing display ({}). Output suspended until it returns.",
                 ausentes.join("; ")
             )
         });

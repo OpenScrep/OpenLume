@@ -125,6 +125,20 @@ impl Config {
     }
 }
 
+/// Grava num arquivo ao lado e troca de nome: uma queda no meio deixa o
+/// anterior inteiro.
+pub fn gravar(destino: &std::path::Path, texto: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut nome = destino.as_os_str().to_owned();
+    nome.push(".tmp");
+    let provisorio = std::path::PathBuf::from(nome);
+    let mut arquivo = std::fs::File::create(&provisorio)?;
+    arquivo.write_all(texto.as_bytes())?;
+    arquivo.sync_all()?;
+    drop(arquivo);
+    std::fs::rename(&provisorio, destino)
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;

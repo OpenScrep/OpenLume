@@ -12,6 +12,18 @@ pub const MAX_SLICES: usize = 64;
 pub const MAX_MASCARAS: usize = 32;
 pub const MAX_PONTOS: usize = 256;
 
+/// Onde a composição (16:9) cai numa tela `l` x `a`, sem deformar. É o mesmo
+/// enquadramento da saída sem ajustes, da mapeada e do Test Card.
+pub fn area_da_composicao(l: f64, a: f64) -> Forma {
+    let (cl, ca) = (f64::from(COMPOSICAO.0), f64::from(COMPOSICAO.1));
+    let (lc, ac) = if l * ca <= a * cl {
+        (l, l * ca / cl)
+    } else {
+        (a * cl / ca, a)
+    };
+    Forma::retangulo((l - lc) / 2., (a - ac) / 2., lc, ac)
+}
+
 /// Brilho, contraste e cores, todos de -100 a 100 (0 não muda nada).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Cor {
@@ -164,7 +176,7 @@ impl Screen {
         self.slices.push(Slice {
             nome: proximo_nome("Slice", self.slices.iter().map(|s| s.nome.as_str())),
             entrada: Forma::retangulo(0., 0., cl, ca),
-            saida: Forma::retangulo(0., 0., l, a),
+            saida: area_da_composicao(l, a),
             flip_h: false,
             flip_v: false,
             cor: Cor::default(),
@@ -182,8 +194,15 @@ impl Screen {
             f64::from(largura) / f64::from(self.largura),
             f64::from(altura) / f64::from(self.altura),
         );
+        let antiga = area_da_composicao(f64::from(self.largura), f64::from(self.altura));
+        let nova = area_da_composicao(f64::from(largura), f64::from(altura));
         for s in &mut self.slices {
-            s.saida.escalar(fx, fy);
+            // A que ainda segue o enquadramento padrão continua sem deformar.
+            if s.saida == antiga {
+                s.saida = nova;
+            } else {
+                s.saida.escalar(fx, fy);
+            }
         }
         for p in self.mascaras.iter_mut().flat_map(|m| &mut m.pontos) {
             *p = ponto(p.x * fx, p.y * fy);
@@ -201,7 +220,7 @@ impl Screen {
             && self.mascaras.is_empty()
             && matches!(self.slices.as_slice(), [s]
                 if s.entrada.cantos == Forma::retangulo(0., 0., cl, ca).cantos
-                    && s.saida.cantos == Forma::retangulo(0., 0., l, a).cantos
+                    && s.saida.cantos == area_da_composicao(l, a).cantos
                     && !s.flip_h && !s.flip_v && !s.chave && s.cor == Cor::default())
     }
 }
@@ -257,17 +276,13 @@ impl Avancada {
         }
     }
 
-    /// Screens de monitores que não estão ligados viram Virtual; devolve os
-    /// nomes delas.
-    pub fn conferir_monitores(&mut self, presentes: &[Monitor]) -> Vec<String> {
-        let mut perdidas = Vec::new();
-        for s in &mut self.screens {
-            if s.monitor.is_some_and(|m| !presentes.contains(&m)) {
-                s.monitor = None;
-                perdidas.push(s.nome.clone());
-            }
-        }
-        perdidas
+    /// Nomes das screens cujo monitor não está ligado. A escolha é mantida.
+    pub fn ausentes(&self, presentes: &[Monitor]) -> Vec<String> {
+        self.screens
+            .iter()
+            .filter(|s| s.monitor.is_some_and(|m| !presentes.contains(&m)))
+            .map(|s| s.nome.clone())
+            .collect()
     }
 
     /// Leva uma slice para outra screen ou posição. Uma screen nunca fica sem
@@ -664,7 +679,7 @@ mod testes {
     }
 
     #[test]
-    fn um_monitor_so_tem_uma_screen_e_ausente_vira_virtual() {
+    fn um_monitor_so_tem_uma_screen_e_ausente_mantem_a_escolha() {
         let m = Monitor {
             x: 0,
             y: 0,
@@ -678,8 +693,12 @@ mod testes {
         assert_eq!(config.screens[0].monitor, None);
         assert_eq!(config.screens[1].largura, 800);
         assert!(config.screens[1].neutra());
-        assert_eq!(config.conferir_monitores(&[]), ["Screen 2"]);
-        assert_eq!(config.screens[1].monitor, None);
+        assert_eq!(config.ausentes(&[]), ["Screen 2"]);
+        assert!(config.ausentes(&[m]).is_empty());
+        assert_eq!(
+            Avancada::de_xml(&config.xml()).unwrap().screens[1].monitor,
+            Some(m)
+        );
     }
 
     #[test]

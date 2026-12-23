@@ -528,6 +528,8 @@ mod testes {
     fn pequena() -> Screen {
         let mut s = Screen::nova("S".into());
         s.redimensionar(16, 16);
+        // A tela quadrada nasce com faixas; aqui os testes usam ela inteira.
+        s.slices[0].saida = Forma::retangulo(0., 0., 16., 16.);
         s
     }
 
@@ -655,5 +657,24 @@ mod testes {
         medir(&s, "warp 1080p");
         s.cor.brilho = 10.;
         medir(&s, "warp 1080p + cor");
+    }
+
+    #[test]
+    fn neutro_e_ajustado_tem_o_mesmo_enquadramento_fora_de_16_9() {
+        for (l, a, x, y, lc, ac) in [
+            (1920, 1200, 0, 60, 1920, 1080),
+            (1024, 768, 0, 96, 1024, 576),
+            (2560, 1080, 320, 0, 1920, 1080),
+        ] {
+            let mut screen = Screen::nova("S".into());
+            screen.redimensionar(l, a);
+            assert!(screen.neutra());
+            screen.cor.brilho = 1.;
+            let tabela = Tabela::nova(&screen, (1920, 1080));
+            let preto = |x: u32, y: u32| tabela.indices[(y * l + x) as usize] == PRETO;
+            assert!(!preto(x, y) && !preto(x + lc - 1, y + ac - 1), "{l}x{a}");
+            let fora = tabela.indices.iter().filter(|&&i| i == PRETO).count();
+            assert_eq!(fora as u32, l * a - lc * ac, "{l}x{a}");
+        }
     }
 }
