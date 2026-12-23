@@ -122,7 +122,7 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: pwsh
-        run: ./.github/smoke-advanced.ps1 -Exe "$PWD\target\debug\openlume.exe" -Cliques ''
+        run: ./.github/smoke-advanced.ps1 -Exe "$PWD\target\debug\openlume.exe" -Cliques '492,38'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Windows'
