@@ -245,6 +245,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$VERSION" assets/* \
-            --repo "$GITHUB_REPOSITORY" --target "$SHA" \
-            --title "OpenLume $VERSION (teste)" --notes-file notas.md --prerelease
+          # Se a release da versão já existir, completa os anexos em vez de falhar.
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --notes-file notas.md
+          else
+            gh release create "v$VERSION" assets/* \
+              --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+              --title "OpenLume $VERSION (teste)" --notes-file notas.md --prerelease
+          fi
