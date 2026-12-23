@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | Ícones: arrow-up, file, folder, pause, play, triangle-alert (e os internos dos componentes) | Lucide Icons and Contributors; parte derivada do Feather, de Cole Bemis | ISC (Lucide) e MIT (parte Feather) | crate `gpui-kit-assets` 1.1.0 (o crate é Apache-2.0) |
 | Fontes | nenhuma vai no pacote: o app usa as do sistema | não se aplica | sistema operacional |
-| `logo.svg` | CarlosTech (logo provisório) | propriedade da CarlosTech | `interface/logo-provisorio.svg` |
+| `logo.svg` | CarlosTech (logo provisório) | reservado: não faz parte da licença GPL (veja [AVISOS.md](../AVISOS.md)) | este repositório |
 
 Os símbolos de texto na tela (▶, ⚠ e outros) vêm da fonte do sistema.
 

@@ -124,3 +124,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --workspace --locked
 ```
+
+## Licença
+
+Copyright (C) 2026 CarlosTech. Código sob [GPL-3.0-or-later](LICENSE). O nome e o logo do OpenLume são reservados e ficam fora da licença: veja [AVISOS.md](AVISOS.md). Para relatar falhas de segurança, veja [SECURITY.md](SECURITY.md).

@@ -147,7 +147,9 @@ jobs:
           test "$(target/release/openlume --version)" = "OpenLume $VERSION"
           name="openlume-$VERSION-linux-x86_64"
           mkdir -p "dist/$name"
-          cp target/release/openlume README.md assets/LICENCAS.md "dist/$name/"
+          cp target/release/openlume README.md LICENSE AVISOS.md AVISOS-DE-TERCEIROS.txt "dist/$name/"
+          mkdir "dist/$name/assets"
+          cp assets/LICENCAS.md "dist/$name/assets/"
           strip "dist/$name/openlume"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
@@ -227,7 +229,9 @@ jobs:
         run: |
           name="openlume-$VERSION-windows-x86_64"
           mkdir -p "dist/$name"
-          cp target/release/openlume.exe README.md assets/LICENCAS.md "dist/$name/"
+          cp target/release/openlume.exe README.md LICENSE AVISOS.md AVISOS-DE-TERCEIROS.txt "dist/$name/"
+          mkdir "dist/$name/assets"
+          cp assets/LICENCAS.md "dist/$name/assets/"
           cd dist && 7z a -tzip "$name.zip" "$name"
 
       - name: Teste de reprodução de vídeo
@@ -290,7 +294,6 @@ jobs:
           python3 scripts/gen-marketing.py in/meta/changes.md textos
           mkdir anexos
           cp in/linux/*.tar.gz in/windows/*.zip in/meta/CHANGELOG.md anexos/
-          cp textos/anuncio.md "anexos/openlume-$VERSION-anuncio-rascunho.md"
 
           cp textos/release-notes.md notas.md
           video() { # sistema, resultado, log
