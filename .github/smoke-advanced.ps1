@@ -14,6 +14,9 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int n);
   public static List<string> Titulos(uint alvo) {
     var r = new List<string>();
     EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
@@ -55,7 +58,14 @@ try {
         $n++; Captura "$n-clique-$x-$y"
         $p.Refresh(); if ($p.HasExited) { throw "o processo caiu depois do clique (código $($p.ExitCode))" }
     }
-    if ([W]::Titulos([uint32]$p.Id) -contains 'Advanced Output') { Write-Host 'ADVANCED_OUTPUT=aberto' }
+    if ([W]::Titulos([uint32]$p.Id) -contains 'Advanced Output') {
+        Write-Host 'ADVANCED_OUTPUT=aberto'
+        $r = New-Object W+RECT
+        [W]::DwmGetWindowAttribute([W]::FindWindow($null, 'Advanced Output'), 9, [ref]$r, 16) | Out-Null
+        $w = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        $cabe = $r.L -ge $w.Left -and $r.T -ge $w.Top -and $r.R -le $w.Right -and $r.B -le $w.Bottom
+        Write-Host "JANELA=($($r.L),$($r.T))-($($r.R),$($r.B)) AREA_UTIL=($($w.Left),$($w.Top))-($($w.Right),$($w.Bottom)) CABE=$cabe"
+    }
     else { Write-Host 'ADVANCED_OUTPUT=nao_aberto' }
 }
 finally {
