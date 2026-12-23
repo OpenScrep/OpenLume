@@ -1,0 +1,1291 @@
+//! Desenho das áreas da janela principal, de A a M (seção 2 da especificação).
+
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
+
+use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::slider::Slider;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::{
+    AnyElement, AppContext as _, Bounds, Context, ExternalPaths, Image, ImageFormat,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, RenderImage,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, img,
+    point, prelude::FluentBuilder as _, px, rgb, size,
+};
+
+use super::Principal;
+use super::tema::*;
+use crate::config::Config;
+use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, pasta_acima};
+
+const CELULA_L: f32 = 116.;
+const MINIATURA_A: f32 = 62.;
+const LINHA: f32 = 96.;
+const FAIXA_L: f32 = 236.;
+
+static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Svg,
+        include_bytes!("../../assets/logo.svg").to_vec(),
+    ))
+});
+
+/// Vídeo arrastado do painel Files.
+#[derive(Clone)]
+struct Arrastado(PathBuf);
+
+impl Render for Arrastado {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let nome = self.0.file_name().unwrap_or_default().to_string_lossy();
+        div()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .bg(rgb(CONTROLE))
+            .border_1()
+            .border_color(rgb(SELECAO))
+            .text_color(rgb(TEXTO))
+            .text_size(px(12.))
+            .child(SharedString::from(nome.into_owned()))
+    }
+}
+
+/// Imagem inteira dentro da área, na proporção dela.
+fn pintar(imagem: Option<Arc<RenderImage>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |area, _, window, _| {
+            let Some(imagem) = imagem else {
+                return;
+            };
+            let medida = imagem.size(0);
+            let (l, a) = (medida.width.0 as f32, medida.height.0 as f32);
+            let escala = (f32::from(area.size.width) / l).min(f32::from(area.size.height) / a);
+            let (l, a) = (px(l * escala), px(a * escala));
+            let canto = point(
+                area.origin.x + (area.size.width - l) * 0.5,
+                area.origin.y + (area.size.height - a) * 0.5,
+            );
+            let destino = Bounds::new(canto, size(l, a));
+            let _ = window.paint_image(destino, destino, Default::default(), imagem, 0, false);
+        },
+    )
+    .size_full()
+}
+
+/// Área preta de um monitor.
+fn visor(imagem: Option<Arc<RenderImage>>, opacidade: f32) -> gpui_kit::Div {
+    div()
+        .flex_1()
+        .w_full()
+        .min_h(px(40.))
+        .bg(rgb(0x000000))
+        .border_1()
+        .border_color(rgb(CONTROLE))
+        .child(div().size_full().opacity(opacidade).child(pintar(imagem)))
+}
+
+fn caixa(id: impl Into<SharedString>) -> Stateful<gpui_kit::Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .min_w(px(24.))
+        .h(px(24.))
+        .px_1p5()
+        .rounded_sm()
+        .bg(rgb(CONTROLE))
+}
+
+fn cabecalho(texto: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(24.))
+        .px_2()
+        .bg(rgb(CONTROLE))
+        .text_size(px(12.))
+        .child(texto.into())
+}
+
+fn secundario(texto: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .text_size(px(12.))
+        .text_color(rgb(SECUNDARIO))
+        .child(texto.into())
+}
+
+impl Principal {
+    /// Controle sem motor: cinza, não reage e diz por quê.
+    fn inativo(
+        &self,
+        id: impl Into<SharedString>,
+        rotulo: &'static str,
+    ) -> Stateful<gpui_kit::Div> {
+        let dica = self.t("Ainda não disponível", "Not available yet");
+        let dica: SharedString = dica.to_string().into();
+        caixa(id)
+            .text_color(rgb(BORDA))
+            .text_size(px(12.))
+            .border_1()
+            .border_color(rgb(CONTROLE))
+            .child(rotulo)
+            .tooltip(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
+    }
+
+    /// Controle que funciona, com a explicação no painel de ajuda.
+    fn botao(
+        &self,
+        id: impl Into<SharedString>,
+        ajuda: (&'static str, &'static str),
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui_kit::Div> {
+        caixa(id)
+            .cursor_pointer()
+            .border_1()
+            .border_color(rgb(BORDA))
+            .text_size(px(12.))
+            .hover(|s| s.border_color(rgb(TEXTO)))
+            .on_hover(self.explicar(ajuda, cx))
+    }
+
+    fn explicar(
+        &self,
+        ajuda: (&'static str, &'static str),
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&bool, &mut Window, &mut gpui_kit::App) + 'static {
+        cx.listener(move |p, sobre: &bool, _, cx| {
+            if *sobre {
+                p.ajuda = Some(ajuda);
+                cx.notify();
+            }
+        })
+    }
+
+    pub(super) fn logo(&self) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .pl_2()
+            .child(img(LOGO.clone()).w(px(20.)).h(px(20.)))
+    }
+
+    // --- A grade: composição, camadas, colunas e clipes (B, C, D) -------
+
+    fn grade_de_clipes(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let no_ar = self.no_ar.as_ref().map(|a| a.celula);
+        let composicao = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(26.))
+            .px_1()
+            .bg(rgb(CONTROLE))
+            .text_size(px(12.))
+            .child(div().flex_1().child("Composition"))
+            .child(
+                self.botao(
+                    "comp-x",
+                    (
+                        "X: tira do ar o clipe que está tocando.",
+                        "X: ejects the clip that is playing.",
+                    ),
+                    cx,
+                )
+                .child("X")
+                .on_click(cx.listener(|p, _, _, cx| {
+                    if let Some(camada) = p.no_ar.as_ref().map(|a| a.celula.0) {
+                        p.ejetar(camada, cx);
+                    }
+                })),
+            )
+            .child(
+                self.botao(
+                    "comp-b",
+                    (
+                        "B: apagão. A saída fica preta até apertar de novo.",
+                        "B: blackout. The output stays black until pressed again.",
+                    ),
+                    cx,
+                )
+                .child("B")
+                .when(self.apagao, |d| d.bg(rgb(ERRO)).text_color(rgb(FUNDO)))
+                .on_click(cx.listener(|p, _, _, cx| p.alternar_apagao(cx))),
+            )
+            .child(self.inativo("comp-m", "M"))
+            .child(self.inativo("comp-s", "S"));
+
+        let mut faixas = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(FAIXA_L))
+            .child(composicao);
+        // A camada 1 fica embaixo.
+        for camada in (0..CAMADAS).rev() {
+            faixas = faixas.child(self.faixa(camada, cx));
+        }
+
+        let mut colunas = div().flex().flex_none().gap_1().h(px(26.));
+        for coluna in 0..COLUNAS {
+            let no_ar = no_ar.is_some_and(|c| c.1 == coluna);
+            colunas = colunas.child(
+                self.botao(
+                    format!("coluna-{coluna}"),
+                    (
+                        "Coluna: toca o clipe da camada mais alta desta coluna. Só um vídeo toca \
+                         por vez.",
+                        "Column: plays the clip on the highest layer of this column. Only one video \
+                         plays at a time.",
+                    ),
+                    cx,
+                )
+                .w(px(CELULA_L))
+                .h(px(26.))
+                .bg(rgb(CONTROLE))
+                .when(no_ar, |d| d.border_color(rgb(AR)))
+                .child(SharedString::from(format!(
+                    "{}Column {}",
+                    if no_ar { "▶ " } else { "" },
+                    coluna + 1
+                )))
+                .on_click(
+                    cx.listener(move |p, _, window, cx| p.disparar_coluna(coluna, window, cx)),
+                ),
+            );
+        }
+        let mut celulas = div().flex().flex_col().flex_none().child(colunas);
+        for camada in (0..CAMADAS).rev() {
+            let mut linha = div().flex().flex_none().gap_1().h(px(LINHA)).items_center();
+            for coluna in 0..COLUNAS {
+                linha = linha.child(self.celula((camada, coluna), cx));
+            }
+            celulas = celulas.child(linha);
+        }
+
+        div()
+            .id("grade")
+            .size_full()
+            .overflow_y_scroll()
+            .bg(rgb(PAINEL))
+            .child(
+                div().flex().items_start().child(faixas).child(
+                    div()
+                        .id("colunas")
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_x_scroll()
+                        .pl_1()
+                        .child(celulas),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn faixa(&mut self, camada: usize, cx: &mut Context<Self>) -> AnyElement {
+        let oculta = self.ocultas[camada];
+        let no_ar = self.no_ar.as_ref().is_some_and(|a| a.celula.0 == camada);
+        let ejetar = self
+            .botao(
+                format!("x-{camada}"),
+                (
+                    "X: tira do ar o clipe desta camada.",
+                    "X: ejects the clip on this layer.",
+                ),
+                cx,
+            )
+            .child("X")
+            .on_click(cx.listener(move |p, _, _, cx| p.ejetar(camada, cx)));
+        let ocultar = self
+            .botao(
+                format!("b-{camada}"),
+                (
+                    "B: esconde a camada. O vídeo continua correndo.",
+                    "B: hides the layer. The video keeps running.",
+                ),
+                cx,
+            )
+            .child("B")
+            .when(oculta, |d| d.bg(rgb(ERRO)).text_color(rgb(FUNDO)))
+            .on_click(cx.listener(move |p, _, _, cx| p.alternar_oculta(camada, cx)));
+        let fader = div()
+            .id(SharedString::from(format!("v-{camada}")))
+            .flex()
+            .flex_col()
+            .items_center()
+            .w(px(28.))
+            .h(px(LINHA - 6.))
+            .on_hover(self.explicar(
+                (
+                    "V: opacidade da camada. Botão direito volta a 100%.",
+                    "V: layer opacity. Right click goes back to 100%.",
+                ),
+                cx,
+            ))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |p, _, window, cx| p.opacidade_camada(camada, 1., window, cx)),
+            )
+            .child(
+                div().h(px(LINHA - 24.)).py_2().child(
+                    Slider::new(&self.faders[camada])
+                        .vertical()
+                        .h(px(LINHA - 40.)),
+                ),
+            )
+            .child(secundario("V"));
+
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(LINHA))
+            .px_1()
+            .border_t_1()
+            .border_color(rgb(CONTROLE))
+            .child(ejetar)
+            .child(ocultar)
+            .child(self.inativo(format!("s-{camada}"), "S"))
+            .child(self.inativo(format!("m-{camada}"), "M"))
+            .child(self.inativo(format!("a-{camada}"), "A"))
+            .child(fader)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .items_start()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .when(no_ar, |d| d.text_color(rgb(AR)))
+                            .child(SharedString::from(format!(
+                                "{}Layer {}",
+                                if no_ar { "▶ " } else { "" },
+                                camada + 1
+                            ))),
+                    )
+                    .child(self.inativo(format!("modo-{camada}"), "Add ▾"))
+                    .child(self.inativo(format!("ab-{camada}"), "A B")),
+            )
+            .into_any_element()
+    }
+
+    fn celula(&mut self, celula: Celula, cx: &mut Context<Self>) -> AnyElement {
+        let (camada, coluna) = celula;
+        let no_ar = self.no_ar.as_ref().is_some_and(|a| a.celula == celula);
+        let selecionada = self.selecionado == Some(celula);
+        let clipe = self.grade.ver(celula);
+        let cheia = clipe.is_some();
+        let miniatura = clipe.and_then(|c| c.miniatura.clone());
+        let nome: SharedString = clipe.map(|c| c.nome.clone()).unwrap_or_default().into();
+
+        let disparo = div()
+            .id(SharedString::from(format!("mini-{camada}-{coluna}")))
+            .h(px(MINIATURA_A))
+            .w_full()
+            .bg(rgb(0x000000))
+            .child(pintar(miniatura))
+            .when(cheia, |d| {
+                d.cursor_pointer()
+                    .on_click(cx.listener(move |p, _, window, cx| p.disparar(celula, window, cx)))
+            })
+            .on_hover(self.explicar(
+                (
+                    "Miniatura: clique para tocar. Substitui o vídeo que está no ar, mesmo de \
+                     outra camada.",
+                    "Thumbnail: click to play. It replaces the video on air, even from another \
+                     layer.",
+                ),
+                cx,
+            ));
+
+        let renomeando = self
+            .renomeando
+            .as_ref()
+            .filter(|r| r.0 == celula)
+            .map(|r| r.1.clone());
+        let faixa = div()
+            .id(SharedString::from(format!("nome-{camada}-{coluna}")))
+            .flex()
+            .items_center()
+            .h(px(24.))
+            .w_full()
+            .px_1()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(px(11.))
+            .bg(rgb(if no_ar { AR } else { CONTROLE }))
+            .text_color(rgb(if no_ar { FUNDO } else { TEXTO }))
+            .on_hover(self.explicar(
+                (
+                    "Nome do clipe: clique só seleciona. Botão direito renomeia ou limpa.",
+                    "Clip name: click only selects. Right click renames or clears.",
+                ),
+                cx,
+            ))
+            .on_click(cx.listener(move |p, _, window, cx| p.selecionar(celula, window, cx)));
+        let faixa = match renomeando {
+            Some(campo) => faixa.child(Input::new(&campo)),
+            None if no_ar => faixa.child(SharedString::from(format!("▶ {nome}"))),
+            None => faixa.child(nome),
+        };
+
+        let principal = cx.entity().downgrade();
+        let ingles = self.config.ingles;
+        let interno = div()
+            .id(SharedString::from(format!("celula-{camada}-{coluna}")))
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_hidden()
+            .border_2()
+            .border_color(rgb(if no_ar { AR } else { CONTROLE }))
+            .bg(rgb(FUNDO))
+            .child(disparo)
+            .child(faixa)
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(rgb(SELECAO)))
+            .drag_over::<Arrastado>(|s, _, _, _| s.border_color(rgb(SELECAO)))
+            .on_drop(cx.listener(move |p, soltos: &ExternalPaths, window, cx| {
+                p.soltar_na_celula(soltos.paths(), celula, window, cx);
+            }))
+            .on_drop(cx.listener(move |p, arrastado: &Arrastado, window, cx| {
+                p.soltar_na_celula(std::slice::from_ref(&arrastado.0), celula, window, cx);
+            }));
+
+        let externo = div()
+            .w(px(CELULA_L))
+            .h(px(LINHA - 2.))
+            .flex_none()
+            .border_1()
+            .border_dashed()
+            .border_color(rgb(if selecionada { SELECAO } else { PAINEL }));
+        if cheia {
+            externo
+                .child(interno.context_menu(move |menu, _, cx| {
+                    super::menu::do_clipe(menu, &principal, celula, ingles, cx)
+                }))
+                .into_any_element()
+        } else {
+            externo.child(interno).into_any_element()
+        }
+    }
+
+    // --- Misturador, decks e barra (E, F, G) ----------------------------
+
+    fn barra_de_decks(&self) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .h(px(30.))
+            .bg(rgb(PAINEL))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .w(px(FAIXA_L - 4.))
+                    .gap_1()
+                    .child(self.inativo("crossfader", "A ────┼──── B"))
+                    .child(self.inativo("ab-ant", "⏮"))
+                    .child(self.inativo("ab-prox", "⏭")),
+            )
+            .child(self.inativo("deck-1", "Deck 1"))
+            .child(self.inativo("deck-2", "Deck 2"))
+            .child(self.inativo("deck-3", "Deck 3"))
+    }
+
+    fn barra_de_tempo(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let apagao = self
+            .botao(
+                "apagao",
+                (
+                    "Apagão (Espaço): a saída fica preta até apertar de novo.",
+                    "Blackout (Space): the output stays black until pressed again.",
+                ),
+                cx,
+            )
+            .h(px(44.))
+            .min_w(px(150.))
+            .border_2()
+            .border_color(rgb(ERRO))
+            .map(|d| {
+                if self.apagao {
+                    d.bg(rgb(ERRO))
+                        .text_color(rgb(FUNDO))
+                        .child(self.t("⚠ APAGÃO LIGADO", "⚠ BLACKOUT ON").to_string())
+                } else {
+                    d.text_color(rgb(ERRO))
+                        .child(self.t("Apagão (Espaço)", "Blackout (Space)").to_string())
+                }
+            })
+            .on_click(cx.listener(|p, _, _, cx| p.alternar_apagao(cx)));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .h(px(48.))
+            .bg(rgb(PAINEL))
+            .border_t_1()
+            .border_color(rgb(CONTROLE))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .gap_1()
+                    .child(self.inativo("bpm", "BPM 120"))
+                    .child(self.inativo("menos", "-"))
+                    .child(self.inativo("mais", "+"))
+                    .child(self.inativo("metade", "/2"))
+                    .child(self.inativo("dobro", "*2"))
+                    .child(self.inativo("tap", "TAP"))
+                    .child(self.inativo("resync", "RESYNC"))
+                    .child(self.inativo("pause-tudo", "PAUSE"))
+                    .child(div().flex_1())
+                    .child(self.inativo("record", "● RECORD")),
+            )
+            .child(self.inativo("show", "Show"))
+            .child(apagao)
+    }
+
+    // --- Monitores (H) --------------------------------------------------
+
+    fn monitores(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let abrir = self
+            .botao(
+                "abrir",
+                (
+                    "Abre um vídeo, coloca na grade e toca.",
+                    "Opens a video, puts it on the grid and plays it.",
+                ),
+                cx,
+            )
+            .bg(rgb(AR))
+            .text_color(rgb(FUNDO))
+            .child(self.t("Abrir vídeo", "Open video").to_string())
+            .on_click(cx.listener(|p, _, window, cx| p.escolher_arquivo(window, cx)));
+        let tem_segunda = self.segunda_tela().is_some();
+        let botao_saida = self.botao(
+            "saida",
+            (
+                "Saída: a imagem vai para a outra tela, sem controles. Esc encerra, F alterna a \
+                 tela cheia.",
+                "Output: the picture goes to the other screen, with no controls. Esc closes it, F \
+                 toggles full screen.",
+            ),
+            cx,
+        );
+        let botao_saida = if self.saida.is_some() {
+            botao_saida
+                .border_color(rgb(LIGADA))
+                .child(
+                    self.t("Encerrar saída (Esc)", "Close output (Esc)")
+                        .to_string(),
+                )
+                .on_click(cx.listener(|p, _, _, cx| p.fechar_saida(cx)))
+        } else {
+            botao_saida
+                .child(if tem_segunda {
+                    self.t("Saída na segunda tela", "Output on second screen")
+                        .to_string()
+                } else {
+                    self.t("Saída em janela", "Output in a window").to_string()
+                })
+                .on_click(cx.listener(|p, _, window, cx| p.abrir_saida(None, window, cx)))
+        };
+
+        // Prévia: o arquivo escolhido no Files ou o clipe selecionado.
+        let (previa, legenda) = match &self.previa_arquivo {
+            Some((caminho, imagem)) => (
+                imagem.clone(),
+                caminho
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            None => self
+                .selecionado
+                .and_then(|c| self.grade.ver(c))
+                .map_or((None, String::new()), |c| {
+                    (c.miniatura.clone(), c.nome.clone())
+                }),
+        };
+
+        div()
+            .id("monitores")
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .gap_1()
+            .p_1()
+            .bg(rgb(PAINEL))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().text_size(px(12.)).child("Output Monitor"))
+                    .child(self.inativo("fonte", "⚙")),
+            )
+            .child(visor(self.monitor.imagem.clone(), self.monitor.opacidade))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(abrir)
+                    .child(botao_saida),
+            )
+            .when(!tem_segunda, |d| {
+                d.child(secundario(
+                    self.t(
+                        "Só há uma tela conectada. A saída pode ser aberta em janela.",
+                        "Only one screen is connected. The output can open in a window.",
+                    )
+                    .to_string(),
+                ))
+            })
+            .child(div().text_size(px(12.)).child("Preview Monitor"))
+            .child(visor(previa, 1.))
+            .child(secundario(if legenda.is_empty() {
+                self.t(
+                    "Selecione um clipe para ver aqui (imagem parada).",
+                    "Select a clip to see it here (still picture).",
+                )
+                .to_string()
+            } else {
+                legenda
+            }))
+            .into_any_element()
+    }
+
+    // --- Composition | Layer (I) ----------------------------------------
+
+    fn composicao_e_camada(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let camada = self.camada_atual();
+        let mut abas = div().flex().gap_1();
+        for (id, rotulo, de_camada) in [
+            ("aba-comp", "Composition".to_string(), false),
+            ("aba-camada", format!("Layer {}", camada + 1), true),
+        ] {
+            abas = abas.child(
+                self.botao(
+                    id,
+                    (
+                        "Composition vale para a imagem toda; Layer, para a camada escolhida.",
+                        "Composition applies to the whole picture; Layer, to the chosen layer.",
+                    ),
+                    cx,
+                )
+                .when(self.aba_camada == de_camada, |d| {
+                    d.border_color(rgb(SELECAO)).bg(rgb(FUNDO))
+                })
+                .child(rotulo)
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    p.aba_camada = de_camada;
+                    cx.notify();
+                })),
+            );
+        }
+        let (estado, valor) = if self.aba_camada {
+            (&self.fader_camada, self.opacidades[camada])
+        } else {
+            (&self.fader_composicao, self.opacidade_composicao)
+        };
+        let aba_camada = self.aba_camada;
+        let opacidade = div()
+            .id("opacidade")
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(28.))
+            .on_hover(self.explicar(
+                (
+                    "Opacity: deixa a imagem mais transparente sobre o preto. Botão direito volta \
+                     a 100%.",
+                    "Opacity: fades the picture over black. Right click goes back to 100%.",
+                ),
+                cx,
+            ))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |p, _, window, cx| {
+                    if aba_camada {
+                        p.opacidade_camada(p.camada_atual(), 1., window, cx);
+                    } else {
+                        p.opacidade_da_composicao(1., window, cx);
+                    }
+                }),
+            )
+            .child(div().text_size(px(12.)).child("Opacity"))
+            .child(div().flex_1().child(Slider::new(estado)))
+            .child(
+                div()
+                    .w(px(36.))
+                    .text_size(px(12.))
+                    .child(SharedString::from(format!("{:.0}%", valor * 100.))),
+            );
+
+        div()
+            .id("ajustes")
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .gap_1()
+            .p_1()
+            .bg(rgb(PAINEL))
+            .child(abas)
+            .child(self.inativo("dash-i", "▸ Dashboard"))
+            .child(cabecalho("▾ Video"))
+            .child(opacidade)
+            .child(self.inativo("crossfader-i", "▸ CrossFader"))
+            .child(self.inativo("transform-i", "▸ Transform"))
+            .child(self.inativo("efeito", "Effects"))
+            .into_any_element()
+    }
+
+    // --- Clip (J) -------------------------------------------------------
+
+    fn painel_do_clipe(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let painel = div()
+            .id("clipe")
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .gap_1()
+            .p_1()
+            .bg(rgb(PAINEL))
+            .child(div().text_size(px(12.)).child("Clip"));
+        let celula = self.celula_do_painel();
+        let Some(clipe) = celula.and_then(|c| self.grade.ver(c)) else {
+            return painel
+                .child(secundario(
+                    self.t("Nenhum clipe selecionado.", "No clip selected.")
+                        .to_string(),
+                ))
+                .into_any_element();
+        };
+        let ativo = self.no_ar.as_ref().filter(|a| Some(a.celula) == celula);
+        let tocando = ativo.is_some_and(|a| !a.reproducao.pausado() && !a.reproducao.terminou());
+        let pausado = ativo.is_some_and(|a| a.reproducao.pausado());
+        let repetir = clipe.repetir;
+        let nome: SharedString = clipe.nome.clone().into();
+        let arquivo: SharedString = clipe.caminho.display().to_string().into();
+        let dados: SharedString = format!(
+            "{}x{}  ·  {:.2} fps  ·  {}",
+            clipe.info.largura,
+            clipe.info.altura,
+            clipe.info.fps,
+            clipe
+                .info
+                .duracao
+                .map_or_else(|| "?".into(), |d| format!("{d:.1} s")),
+        )
+        .into();
+
+        let play = self
+            .botao(
+                "play",
+                (
+                    "Toca o clipe do ponto em que está.",
+                    "Plays the clip from where it is.",
+                ),
+                cx,
+            )
+            .h(px(32.))
+            .min_w(px(40.))
+            .when(tocando, |d| d.bg(rgb(AR)).text_color(rgb(FUNDO)))
+            .child(Icon::new(IconName::Play))
+            .on_click(cx.listener(|p, _, window, cx| p.tocar(window, cx)));
+        let pausa = self
+            .botao("pausa", ("Pausa o clipe.", "Pauses the clip."), cx)
+            .h(px(32.))
+            .min_w(px(40.))
+            .when(pausado, |d| d.bg(rgb(SELECAO)).text_color(rgb(FUNDO)))
+            .child(Icon::new(IconName::Pause))
+            .on_click(cx.listener(|p, _, _, cx| p.pausar(cx)));
+        let laco = self
+            .botao(
+                "loop",
+                (
+                    "Loop: repete o clipe. Desligado, ele para no último quadro.",
+                    "Loop: repeats the clip. Off, it stops on the last frame.",
+                ),
+                cx,
+            )
+            .h(px(32.))
+            .when(repetir, |d| d.border_color(rgb(AR)).text_color(rgb(AR)))
+            .child(if repetir {
+                self.t("Loop: ligado", "Loop: on").to_string()
+            } else {
+                self.t("Loop: desligado", "Loop: off").to_string()
+            })
+            .on_click(cx.listener(|p, _, _, cx| p.alternar_repeticao(cx)));
+
+        painel
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(nome))
+                    .child(self.inativo("clipe-ajustes", "⚙")),
+            )
+            .child(self.inativo("dash-j", "▸ Dashboard"))
+            .child(cabecalho("▾ Transport"))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(self.inativo("reverso", "◀"))
+                    .child(pausa)
+                    .child(play)
+                    .child(laco),
+            )
+            .child(self.inativo("velocidade", "Speed 1.00"))
+            .child(self.inativo("cuepoints", "▸ Cuepoints"))
+            .child(self.inativo("autopilot", "▸ Autopilot"))
+            .child(cabecalho(self.t("▾ Arquivo", "▾ File").to_string()))
+            .child(secundario(arquivo))
+            .child(secundario(dados))
+            .child(self.inativo("transform-j", "▸ Transform"))
+            .into_any_element()
+    }
+
+    // --- Navegador e ajuda (K, L) ---------------------------------------
+
+    fn navegador(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let abas = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .child(
+                caixa("aba-files")
+                    .text_size(px(12.))
+                    .border_1()
+                    .border_color(rgb(SELECAO))
+                    .child("Files"),
+            )
+            .child(self.inativo("aba-compositions", "Compositions"))
+            .child(self.inativo("aba-effects", "Effects"))
+            .child(self.inativo("aba-sources", "Sources"));
+
+        let acima = pasta_acima(&self.pasta);
+        let caminho = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                self.botao("acima", ("Sobe uma pasta.", "Goes up one folder."), cx)
+                    .child(Icon::new(IconName::ArrowUp))
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        if let Some(acima) = acima.clone() {
+                            p.ir_para(acima, cx);
+                        }
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(secundario(if self.pasta.as_os_str().is_empty() {
+                        self.t("Unidades", "Drives").to_string()
+                    } else {
+                        self.pasta.display().to_string()
+                    })),
+            );
+
+        let mut lista = div()
+            .id("lista")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(60.))
+            .overflow_y_scroll();
+        // Pastas muito grandes: mostra o começo para a tela não travar.
+        for (i, (item, pasta)) in self.itens.iter().take(300).enumerate() {
+            // Uma unidade (`D:\`) não tem nome de arquivo: mostra o caminho.
+            let nome: SharedString = item
+                .file_name()
+                .unwrap_or(item.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+                .into();
+            let (item, pasta) = (item.clone(), *pasta);
+            let escolhido = self.previa_arquivo.as_ref().is_some_and(|a| a.0 == item);
+            let linha = div()
+                .id(("item", i))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .h(px(24.))
+                .px_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(px(12.))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(CONTROLE)))
+                .when(escolhido, |d| {
+                    d.bg(rgb(CONTROLE)).border_1().border_color(rgb(SELECAO))
+                })
+                .child(Icon::new(if pasta {
+                    IconName::Folder
+                } else {
+                    IconName::File
+                }))
+                .child(nome);
+            lista = lista.child(if pasta {
+                linha.on_click(cx.listener(move |p, _, _, cx| p.ir_para(item.clone(), cx)))
+            } else {
+                let arrastado = Arrastado(item.clone());
+                linha
+                    .on_drag(arrastado, |a, _, _, cx| cx.new(|_| a.clone()))
+                    .on_click(cx.listener(move |p, _, window, cx| {
+                        p.ver_arquivo(item.clone(), window, cx);
+                    }))
+            });
+        }
+
+        let ajuda = self
+            .ajuda
+            .map(|(pt, en)| self.t(pt, en).to_string())
+            .unwrap_or_else(|| {
+                self.t(
+                    "Passe o ponteiro sobre um controle para ver o que ele faz. Toca um vídeo por \
+                     vez: disparar em outra camada substitui o que está no ar.",
+                    "Point at a control to see what it does. One video plays at a time: triggering \
+                     on another layer replaces the one on air.",
+                )
+                .to_string()
+            });
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_hidden()
+            .gap_1()
+            .p_1()
+            .bg(rgb(PAINEL))
+            .child(abas)
+            .child(caminho)
+            .child(lista)
+            .child(cabecalho(self.t("Ajuda", "Help").to_string()))
+            .child(
+                div()
+                    .id("ajuda-controle")
+                    .flex_none()
+                    .h(px(84.))
+                    .overflow_y_scroll()
+                    .child(secundario(ajuda)),
+            )
+            .into_any_element()
+    }
+
+    // --- Status (M) e janela de ajuda -----------------------------------
+
+    fn status(&self) -> impl IntoElement + use<> {
+        let medidas = self.no_ar.as_ref().map(|a| {
+            let r = &a.reproducao;
+            format!(
+                "{} {:.1} fps  ·  {} {:.1} fps  ·  {} {}",
+                self.t("origem", "source"),
+                r.info.fps,
+                self.t("exibido", "shown"),
+                if r.pausado() || r.terminou() {
+                    0.
+                } else {
+                    r.fps_exibido
+                },
+                self.t("quadros perdidos", "dropped frames"),
+                r.perdidos(std::time::Instant::now()),
+            )
+        });
+        let saida = if self.saida.is_some() {
+            self.t("● Saída ligada", "● Output on")
+        } else {
+            self.t("○ Saída desligada", "○ Output off")
+        }
+        .to_string();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .px_2()
+            .h(px(24.))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .bg(rgb(CONTROLE))
+            .text_size(px(12.))
+            .child(format!("OpenLume {}", env!("CARGO_PKG_VERSION")))
+            .child(
+                div()
+                    .when(self.saida.is_some(), |d| d.text_color(rgb(LIGADA)))
+                    .child(saida),
+            )
+            .children(self.apagao.then(|| {
+                div()
+                    .text_color(rgb(ERRO))
+                    .child(self.t("⚠ Apagão", "⚠ Blackout").to_string())
+            }))
+            .children(medidas)
+    }
+
+    fn janela_de_ajuda(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let linhas: [(&str, &str); 7] = [
+            (
+                "Toca um vídeo por vez. Disparar um clipe em outra camada SUBSTITUI o vídeo que \
+                 está no ar; as camadas ainda não se somam.",
+                "One video plays at a time. Triggering a clip on another layer REPLACES the video \
+                 on air; layers do not stack yet.",
+            ),
+            (
+                "Arraste um vídeo para uma célula, ou use Abrir vídeo. Clique na miniatura para \
+                 tocar; clique no nome só para selecionar.",
+                "Drag a video onto a cell, or use Open video. Click the thumbnail to play; click \
+                 the name to just select.",
+            ),
+            (
+                "X tira do ar, B esconde a camada, V ajusta a opacidade (botão direito: 100%).",
+                "X ejects, B hides the layer, V sets opacity (right click: 100%).",
+            ),
+            (
+                "Espaço: apagão. Esc: encerra a saída. F na janela de saída: tela cheia. \
+                 Ctrl+Shift+D: desliga a saída. Delete: limpa o clipe selecionado.",
+                "Space: blackout. Esc: closes the output. F on the output window: full screen. \
+                 Ctrl+Shift+D: turns the output off. Delete: clears the selected clip.",
+            ),
+            (
+                "O que aparece em cinza ainda não está disponível. O vídeo sai sem áudio.",
+                "Greyed controls are not available yet. Video plays without sound.",
+            ),
+            (
+                "É preciso ter o ffmpeg instalado; o pacote do OpenLume não o inclui.",
+                "ffmpeg must be installed; the OpenLume package does not include it.",
+            ),
+            (
+                "A grade ainda não é salva: ao fechar o programa, ela volta vazia.",
+                "The grid is not saved yet: it starts empty the next time.",
+            ),
+        ];
+        let fechar = self
+            .botao("fechar-ajuda", ("Fecha a ajuda.", "Closes help."), cx)
+            .child(self.t("Fechar (Esc)", "Close (Esc)").to_string())
+            .on_click(cx.listener(|p, _, _, cx| {
+                p.ajuda_aberta = false;
+                cx.notify();
+            }));
+        let mut painel = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_4()
+            .w(px(520.))
+            .max_h_full()
+            .rounded_md()
+            .bg(rgb(PAINEL))
+            .border_1()
+            .border_color(rgb(BORDA))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .child(self.t("Ajuda", "Help").to_string()),
+            );
+        for (pt, en) in linhas {
+            painel = painel.child(div().child(self.t(pt, en).to_string()));
+        }
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
+            .bg(gpui_kit::rgba(0x000000b0))
+            .child(painel.child(div().flex().child(fechar)))
+    }
+}
+
+/// Com a divisão de fábrica, mostra as 3 camadas em telas baixas, sem passar
+/// de 55% da altura. A divisão escolhida pelo usuário é respeitada.
+fn altura_da_grade(livre: f32, fracao: f32) -> f32 {
+    let escolhida = (livre * fracao).max(130.);
+    if (fracao - Config::default().grade).abs() < 0.001 {
+        escolhida.max((34. + 3. * LINHA).min(livre * 0.55))
+    } else {
+        escolhida
+    }
+}
+
+impl Render for Principal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Sem saída aberta, o monitor é a janela medida.
+        if self.saida.is_none()
+            && self.monitor.imagem.is_some()
+            && let Some(ativo) = &self.no_ar
+        {
+            ativo.reproducao.contador.desenhou(self.monitor.numero);
+        }
+        // Com a saída aberta, os números são os dela.
+        if let (Some(saida), Some(ativo)) = (self.saida, &self.no_ar) {
+            let contador = ativo.reproducao.contador.clone();
+            saida
+                .update(cx, |saida, _, _| saida.contador = contador)
+                .ok();
+        }
+
+        let area = window.viewport_size();
+        let (largura, altura) = (f32::from(area.width), f32::from(area.height));
+        // O que sobra depois do menu, das barras e do status.
+        let livre = (altura - 30. - 30. - 48. - 24.).max(200.);
+        let grade = self.grade_de_clipes(cx);
+        let decks = self.barra_de_decks();
+        let tempo = self.barra_de_tempo(cx);
+        let paineis = [
+            self.monitores(cx),
+            self.composicao_e_camada(cx),
+            self.painel_do_clipe(cx),
+            self.navegador(cx),
+        ];
+
+        let principal = cx.entity().downgrade();
+        let mut embaixo = h_resizable(("paineis", self.geracao_paineis as usize))
+            .with_state(&self.divisao_paineis)
+            .on_resize(move |estado, window, cx| {
+                let total = f32::from(window.viewport_size().width);
+                let medidas = estado.read(cx).sizes().clone();
+                principal
+                    .update(cx, |p, _| {
+                        if medidas.len() == 4 {
+                            for (i, m) in medidas.iter().enumerate() {
+                                p.config.larguras[i] = f32::from(*m) / total;
+                            }
+                            p.config.gravar();
+                        }
+                    })
+                    .ok();
+            });
+        for (i, painel) in paineis.into_iter().enumerate() {
+            embaixo = embaixo.child(
+                resizable_panel()
+                    .size(px(largura * self.config.larguras[i]))
+                    .size_range(px(120.)..px(4000.))
+                    .child(painel),
+            );
+        }
+
+        let principal = cx.entity().downgrade();
+        let corpo = v_resizable(("corpo", self.geracao_paineis as usize))
+            .with_state(&self.divisao_vertical)
+            .on_resize(move |estado, window, cx| {
+                let livre = (f32::from(window.viewport_size().height) - 132.).max(200.);
+                let medidas = estado.read(cx).sizes().clone();
+                principal
+                    .update(cx, |p, _| {
+                        if let Some(primeira) = medidas.first() {
+                            p.config.grade = f32::from(*primeira) / livre;
+                            p.config.gravar();
+                        }
+                    })
+                    .ok();
+            })
+            .child(
+                resizable_panel()
+                    .size(px(altura_da_grade(livre, self.config.grade)))
+                    .size_range(px(130.)..px(2000.))
+                    .child(grade),
+            )
+            .child(
+                resizable_panel().child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .overflow_hidden()
+                        .child(decks)
+                        .child(tempo)
+                        .child(div().flex_1().min_h_0().child(embaixo)),
+                ),
+            );
+
+        let aviso = self.aviso.clone().map(|aviso| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .bg(rgb(PAINEL))
+                .text_color(rgb(ERRO))
+                .child(Icon::new(IconName::TriangleAlert))
+                .child(div().flex_1().min_w_0().child(aviso))
+                .child(
+                    self.botao(
+                        "fechar-aviso",
+                        ("Fecha o aviso.", "Dismisses the message."),
+                        cx,
+                    )
+                    .child("X")
+                    .on_click(cx.listener(|p, _, _, cx| {
+                        p.aviso = None;
+                        cx.notify();
+                    })),
+                )
+        });
+
+        let menu = self.barra_de_menu(cx);
+        let status = self.status();
+        let ajuda = self.ajuda_aberta.then(|| self.janela_de_ajuda(cx));
+
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(rgb(FUNDO))
+            .text_color(rgb(TEXTO))
+            .text_size(px(13.))
+            // Soltar fora da grade abre e toca, como na 0.2.0.
+            .on_drop(cx.listener(|p, soltos: &ExternalPaths, window, cx| {
+                if let Some(caminho) = soltos.paths().first() {
+                    p.abrir(caminho.clone(), window, cx);
+                }
+            }))
+            .on_drop(cx.listener(|p, arrastado: &Arrastado, window, cx| {
+                p.abrir(arrastado.0.clone(), window, cx);
+            }))
+            .child(menu)
+            .child(div().flex_1().min_h_0().child(corpo))
+            .child(status)
+            // Por cima de tudo, para a grade não sair do lugar no meio do show.
+            .children(aviso.map(|a| a.absolute().left_0().right_0().bottom(px(26.))))
+            .children(ajuda)
+    }
+}

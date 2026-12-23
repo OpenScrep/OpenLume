@@ -31,16 +31,21 @@ O pacote **não inclui o ffmpeg**: instale-o (passo abaixo), senão o app abre m
 2. Extraia: `tar -xzf openlume-{{version}}-linux-x86_64.tar.gz`
 3. Abra: `cd openlume-{{version}}-linux-x86_64 && ./openlume`
 
-### 4. Escolher o vídeo e usar a segunda tela
-1. Clique em **Abrir vídeo** e escolha o arquivo. Também dá para arrastar o arquivo para a janela ou usar a linha de comando (`openlume video.mp4`).
-2. O vídeo toca em repetição, sem áudio e sem pausa.
-3. Ligue o projetor ou segundo monitor e clique em **Saída na segunda tela**. A imagem vai em tela cheia para a tela onde a janela principal não está.
-4. Para encerrar, aperte **Esc** ou clique em **Encerrar saída (Esc)**. Se a segunda tela for desconectada, a saída passa para a tela principal: aperte **Esc**.
+### 4. A tela que já toca (passo a passo)
+1. Arraste um vídeo (MP4) para um quadrado da grade. Aparece a miniatura. A aba **Files**, à direita, também serve: arraste o arquivo de lá.
+2. Clique na **miniatura** para colocar no ar. Clicar no **nome** só seleciona. **Column 1** a **Column 8** disparam a coluna.
+3. Ligue o projetor ou segundo monitor e clique em **Saída na segunda tela** (com uma tela só, **Saída em janela**).
+4. **Espaço** liga e desliga o apagão. **Esc** encerra a saída. **F**, na janela de saída, alterna a tela cheia.
+5. **X** tira o clipe do ar na camada, **B** esconde a camada e a barra **V** ajusta a opacidade (botão direito volta a 100%).
+6. **Abrir vídeo**, arrastar para fora da grade ou `openlume video.mp4` carregam e já tocam.
 
-Com uma tela só, o botão é **Saída em janela**. Na janela de saída, **F** liga e desliga a tela cheia. No Linux com Wayland, arraste a janela de saída para a segunda tela e aperte **F**.
+**Toca um vídeo por vez:** disparar um clipe em outra camada substitui o que está no ar. O que aparece em cinza ainda não está disponível.
 
 ### Formatos e limites
-- Testados pelo desenvolvimento, só no Linux (X11 virtual) e com vídeos sintéticos: MP4 H.264 e WebM VP9 em 1080p (30 e 60 fps), MP4 H.264 4:3 e vertical.
-- A fluidez pode ficar abaixo da do arquivo, principalmente sem placa de vídeo.
-- Segunda tela em monitor ou projetor físico: **não testada**.
+- Testados pelo desenvolvimento, só no Linux (X11 virtual, sem placa de vídeo) e com vídeos sintéticos.
+- A fluidez pode ficar abaixo da do arquivo, principalmente sem placa de vídeo. Nos testes sem placa, esta interface ficou mais pesada que a versão anterior.
+- **Disparo do clipe:** pode levar mais que os 0,2 s planejados (cerca de 0,3 s nos testes sem placa de vídeo). Esta versão ainda não atende essa meta.
+- Em tela 1366×768 com escala de 150%, é preciso rolar a grade para ver a camada 1.
+- A grade de clipes não é salva ao fechar o programa. O monitor de prévia mostra uma imagem parada. Não há áudio.
+- Windows e projetor físico: **não testados**.
 - No Linux, o botão **Abrir vídeo** usa o `xdg-desktop-portal`, presente nos ambientes de trabalho comuns. Sem ele, arraste o arquivo ou use a linha de comando.

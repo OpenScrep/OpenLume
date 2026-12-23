@@ -12,13 +12,49 @@ use std::thread;
 /// Quadros decodificados que podem esperar na fila.
 const FILA: usize = 3;
 
-const SEM_FFMPEG: &str = if cfg!(windows) {
-    "O ffmpeg não foi encontrado. No Prompt de Comando, rode: \
-     winget install --id Gyan.FFmpeg -e e abra o OpenLume de novo."
-} else {
-    "O ffmpeg não foi encontrado. Instale-o (Debian/Ubuntu: sudo apt install ffmpeg) \
-     e abra o OpenLume de novo."
-};
+/// Falha do motor. A interface escolhe o idioma do texto.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Erro {
+    SemFfmpeg,
+    NaoEncontrado(PathBuf),
+    Invalido(PathBuf),
+    Iniciar(String),
+}
+
+impl Erro {
+    pub fn texto(&self, ingles: bool) -> String {
+        match (self, ingles) {
+            (Self::SemFfmpeg, false) => if cfg!(windows) {
+                "O ffmpeg não foi encontrado. No Prompt de Comando, rode: \
+                 winget install --id Gyan.FFmpeg -e e abra o OpenLume de novo."
+            } else {
+                "O ffmpeg não foi encontrado. Instale-o (Debian/Ubuntu: sudo apt install ffmpeg) \
+                 e abra o OpenLume de novo."
+            }
+            .into(),
+            (Self::SemFfmpeg, true) => if cfg!(windows) {
+                "ffmpeg was not found. In Command Prompt, run: \
+                 winget install --id Gyan.FFmpeg -e and open OpenLume again."
+            } else {
+                "ffmpeg was not found. Install it (Debian/Ubuntu: sudo apt install ffmpeg) \
+                 and open OpenLume again."
+            }
+            .into(),
+            (Self::NaoEncontrado(c), false) => format!("Arquivo não encontrado: {}", c.display()),
+            (Self::NaoEncontrado(c), true) => format!("File not found: {}", c.display()),
+            (Self::Invalido(c), false) => format!(
+                "Este arquivo não é um vídeo válido ou o formato não é suportado: {}",
+                c.display()
+            ),
+            (Self::Invalido(c), true) => format!(
+                "This file is not a valid video or the format is not supported: {}",
+                c.display()
+            ),
+            (Self::Iniciar(e), false) => format!("Não foi possível iniciar o ffmpeg: {e}"),
+            (Self::Iniciar(e), true) => format!("Could not start ffmpeg: {e}"),
+        }
+    }
+}
 
 /// O que o `ffprobe` informa sobre o vídeo.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +65,8 @@ pub struct Info {
     /// Quadros por segundo, como fração do ffmpeg e como número.
     pub taxa: String,
     pub fps: f64,
+    /// Duração em segundos, se o arquivo informar.
+    pub duracao: Option<f64>,
 }
 
 /// Procura o programa ao lado do executável; se não houver, deixa para o PATH.
@@ -60,40 +98,58 @@ fn entrada(caminho: &Path) -> OsString {
     texto
 }
 
-fn erro_ao_iniciar(erro: std::io::Error) -> String {
+fn erro_ao_iniciar(erro: std::io::Error) -> Erro {
     if erro.kind() == ErrorKind::NotFound {
-        SEM_FFMPEG.to_string()
+        Erro::SemFfmpeg
     } else {
-        format!("Não foi possível iniciar o ffmpeg: {erro}")
+        Erro::Iniciar(erro.to_string())
     }
 }
 
-/// Lê largura, altura e taxa de quadros do primeiro fluxo de vídeo.
-pub fn examinar(caminho: &Path) -> Result<Info, String> {
+/// Lê largura, altura, taxa e duração do primeiro fluxo de vídeo.
+pub fn examinar(caminho: &Path) -> Result<Info, Erro> {
     if !caminho.is_file() {
-        return Err(format!("Arquivo não encontrado: {}", caminho.display()));
+        return Err(Erro::NaoEncontrado(caminho.to_path_buf()));
     }
     let saida = comando("ffprobe")
         .args(["-v", "error", "-protocol_whitelist", "file"])
         .args(["-select_streams", "v:0", "-show_entries"])
         .arg(
             "stream=width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio\
-             :stream_side_data=rotation",
+             :stream_side_data=rotation:format=duration",
         )
         .args(["-of", "default=noprint_wrappers=1"])
         .arg(entrada(caminho))
         .output()
         .map_err(erro_ao_iniciar)?;
-    let invalido = || {
-        format!(
-            "Este arquivo não é um vídeo válido ou o formato não é suportado: {}",
-            caminho.display()
-        )
-    };
+    let invalido = || Erro::Invalido(caminho.to_path_buf());
     if !saida.status.success() {
         return Err(invalido());
     }
     interpretar(&String::from_utf8_lossy(&saida.stdout)).ok_or_else(invalido)
+}
+
+/// Um quadro BGRA do início do vídeo, para a miniatura.
+pub fn miniatura(caminho: &Path, (largura, altura): (u32, u32)) -> Result<Vec<u8>, Erro> {
+    let saida = comando("ffmpeg")
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
+        .arg(entrada(caminho))
+        .args(["-map", "0:v:0", "-frames:v", "1", "-vf"])
+        .arg(format!("scale={largura}:{altura}"))
+        .args(["-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"])
+        .output()
+        .map_err(erro_ao_iniciar)?;
+    if saida.stdout.len() != largura as usize * altura as usize * 4 {
+        return Err(Erro::Invalido(caminho.to_path_buf()));
+    }
+    Ok(saida.stdout)
 }
 
 fn fracao(texto: &str, separador: char) -> Option<f64> {
@@ -130,6 +186,9 @@ fn interpretar(texto: &str) -> Option<Info> {
         altura,
         taxa: taxa.to_string(),
         fps: fracao(taxa, '/')?,
+        duracao: campo("duration")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|d| d.is_finite() && *d > 0.0),
     })
 }
 
@@ -150,7 +209,8 @@ pub enum Mensagem {
 
 /// Um `ffmpeg` tocando em repetição. Ao ser descartado, o processo é encerrado.
 pub struct Decodificador {
-    processo: Child,
+    /// `None` só no decodificador falso dos testes.
+    processo: Option<Child>,
     pub quadros: Receiver<Mensagem>,
 }
 
@@ -159,7 +219,7 @@ impl Decodificador {
         caminho: &Path,
         info: &Info,
         (largura, altura): (u32, u32),
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Erro> {
         let mut processo = comando("ffmpeg")
             .args(["-nostdin", "-v", "error", "-stream_loop", "-1"])
             .args(["-protocol_whitelist", "file", "-i"])
@@ -205,14 +265,28 @@ impl Decodificador {
             let _ = envio.send(Mensagem::Fim(erro));
         });
 
-        Ok(Self { processo, quadros })
+        Ok(Self {
+            processo: Some(processo),
+            quadros,
+        })
+    }
+
+    /// Sem ffmpeg: os quadros vêm do teste.
+    #[cfg(test)]
+    pub fn falso(quadros: Receiver<Mensagem>) -> Self {
+        Self {
+            processo: None,
+            quadros,
+        }
     }
 }
 
 impl Drop for Decodificador {
     fn drop(&mut self) {
-        let _ = self.processo.kill();
-        let _ = self.processo.wait();
+        if let Some(processo) = &mut self.processo {
+            let _ = processo.kill();
+            let _ = processo.wait();
+        }
     }
 }
 

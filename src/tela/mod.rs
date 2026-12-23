@@ -1,0 +1,985 @@
+//! Janela principal: estado da tela e as ações do operador.
+
+mod areas;
+mod menu;
+pub mod saida;
+pub mod tema;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::resizable::ResizableState;
+use gpui_kit::component::slider::{SliderEvent, SliderState};
+use gpui_kit::{
+    AppContext as _, Bounds, Context, Entity, Focusable as _, PathPromptOptions, RenderImage,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, point, px,
+    size,
+};
+
+use crate::config::Config;
+use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, Grade, listar_pasta};
+use crate::motor::reproducao::{Passo, Reproducao};
+use crate::motor::telas;
+use crate::motor::video::{self, Erro, Info};
+use saida::{Quadro, Saida};
+
+/// Tempo máximo para o primeiro quadro aparecer no modo de medição.
+const ESPERA_PRIMEIRO_QUADRO: Duration = Duration::from_secs(20);
+/// Maior lado da miniatura, que também serve de prévia do clipe.
+const MINIATURA: (u32, u32) = (480, 270);
+
+pub struct Clipe {
+    caminho: PathBuf,
+    nome: String,
+    info: Info,
+    miniatura: Option<Arc<RenderImage>>,
+    repetir: bool,
+}
+
+/// O clipe no ar, ou o que está sendo preparado para entrar.
+struct Ativo {
+    celula: Celula,
+    reproducao: Reproducao,
+}
+
+/// Opções vindas da linha de comando.
+pub struct Partida {
+    pub arquivo: Option<PathBuf>,
+    pub saida: bool,
+    pub medir: Option<f64>,
+}
+
+pub struct Principal {
+    config: Config,
+    grade: Grade<Clipe>,
+    /// Pedido de carga mais recente de cada célula.
+    cargas: [[u64; COLUNAS]; CAMADAS],
+    no_ar: Option<Ativo>,
+    proximo: Option<(Ativo, Instant)>,
+    selecionado: Option<Celula>,
+    ocultas: [bool; CAMADAS],
+    opacidades: [f32; CAMADAS],
+    opacidade_composicao: f32,
+    apagao: bool,
+    /// Último quadro decodificado e o que o monitor de saída mostra.
+    quadro: Quadro,
+    monitor: Quadro,
+    saida: Option<WindowHandle<Saida>>,
+    abrindo_saida: bool,
+    /// Imagens de vídeo que podem estar no atlas do GPUI.
+    imagens: Vec<Arc<RenderImage>>,
+    telas: Vec<telas::Tela>,
+    aviso: Option<String>,
+    numero: u64,
+    /// Modo `--medir`: duração pedida e momento em que abriu.
+    medicao: Option<(f64, Instant)>,
+    abrir_saida_ao_tocar: bool,
+    pasta: PathBuf,
+    itens: Vec<(PathBuf, bool)>,
+    /// Arquivo escolhido no painel Files, mostrado na prévia.
+    previa_arquivo: Option<(PathBuf, Option<Arc<RenderImage>>)>,
+    aba_camada: bool,
+    ajuda_aberta: bool,
+    /// Texto do painel de ajuda para o controle sob o ponteiro (pt, en).
+    ajuda: Option<(&'static str, &'static str)>,
+    menu_aberto: bool,
+    renomeando: Option<(Celula, Entity<InputState>, Subscription)>,
+    faders: [Entity<SliderState>; CAMADAS],
+    fader_camada: Entity<SliderState>,
+    fader_composicao: Entity<SliderState>,
+    divisao_vertical: Entity<ResizableState>,
+    divisao_paineis: Entity<ResizableState>,
+    /// Muda para recriar os painéis com os tamanhos padrão.
+    geracao_paineis: u32,
+    _assinaturas: Vec<Subscription>,
+}
+
+fn fader(cx: &mut Context<Principal>) -> Entity<SliderState> {
+    cx.new(|_| {
+        SliderState::new()
+            .min(0.)
+            .max(1.)
+            .step(0.01)
+            .default_value(1.)
+    })
+}
+
+impl Principal {
+    pub fn novo(partida: &Partida, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let faders = [fader(cx), fader(cx), fader(cx)];
+        let fader_camada = fader(cx);
+        let fader_composicao = fader(cx);
+        let mut assinaturas = Vec::new();
+        for (camada, estado) in faders.iter().enumerate() {
+            assinaturas.push(cx.subscribe_in(
+                estado,
+                window,
+                move |p, _, evento: &SliderEvent, window, cx| {
+                    if let SliderEvent::Change(v) = evento {
+                        p.opacidade_camada(camada, v.end(), window, cx);
+                    }
+                },
+            ));
+        }
+        assinaturas.push(cx.subscribe_in(
+            &fader_camada,
+            window,
+            |p, _, evento: &SliderEvent, window, cx| {
+                if let SliderEvent::Change(v) = evento {
+                    p.opacidade_camada(p.camada_atual(), v.end(), window, cx);
+                }
+            },
+        ));
+        assinaturas.push(
+            cx.subscribe(&fader_composicao, |p, _, evento: &SliderEvent, cx| {
+                if let SliderEvent::Change(v) = evento {
+                    p.opacidade_composicao = v.end();
+                    p.publicar(cx);
+                }
+            }),
+        );
+
+        let pasta = partida
+            .arquivo
+            .as_deref()
+            .and_then(|a| std::path::absolute(a).ok())
+            .and_then(|a| a.parent().map(PathBuf::from))
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let itens = listar_pasta(&pasta);
+        Self {
+            config: Config::ler(),
+            grade: Grade::default(),
+            cargas: [[0; COLUNAS]; CAMADAS],
+            no_ar: None,
+            proximo: None,
+            selecionado: None,
+            ocultas: [false; CAMADAS],
+            opacidades: [1.; CAMADAS],
+            opacidade_composicao: 1.,
+            apagao: false,
+            quadro: Quadro::default(),
+            monitor: Quadro::default(),
+            saida: None,
+            abrindo_saida: false,
+            imagens: Vec::new(),
+            telas: Vec::new(),
+            aviso: None,
+            numero: 0,
+            medicao: partida.medir.map(|s| (s, Instant::now())),
+            abrir_saida_ao_tocar: partida.saida,
+            pasta,
+            itens,
+            previa_arquivo: None,
+            aba_camada: false,
+            ajuda_aberta: false,
+            ajuda: None,
+            menu_aberto: false,
+            renomeando: None,
+            faders,
+            fader_camada,
+            fader_composicao,
+            divisao_vertical: cx.new(|_| ResizableState::default()),
+            divisao_paineis: cx.new(|_| ResizableState::default()),
+            geracao_paineis: 0,
+            _assinaturas: assinaturas,
+        }
+    }
+
+    /// Texto no idioma escolhido.
+    fn t<'a>(&self, pt: &'a str, en: &'a str) -> &'a str {
+        if self.config.ingles { en } else { pt }
+    }
+
+    fn avisar(&mut self, erro: Erro, cx: &mut Context<Self>) {
+        if self.medicao.is_some() {
+            self.falhar(erro.texto(self.config.ingles), cx);
+        }
+        self.aviso = Some(erro.texto(self.config.ingles));
+        cx.notify();
+    }
+
+    /// No modo de medição, qualquer erro encerra com código 1.
+    fn falhar(&mut self, erro: String, cx: &mut Context<Self>) {
+        eprintln!("Erro: {erro}");
+        self.encerrar(1, cx);
+    }
+
+    /// Encerra os `ffmpeg` antes de sair com o código pedido.
+    fn encerrar(&mut self, codigo: i32, _: &mut Context<Self>) {
+        self.parar_tudo();
+        std::process::exit(codigo);
+    }
+
+    pub fn parar_tudo(&mut self) {
+        self.no_ar = None;
+        self.proximo = None;
+    }
+
+    // --- Clipes ---------------------------------------------------------
+
+    /// Célula que recebe um vídeo aberto sem destino: a selecionada, se vazia,
+    /// ou a primeira vazia; com a grade cheia, substitui a selecionada.
+    fn destino_livre(&self) -> Celula {
+        self.selecionado
+            .filter(|&c| self.grade.ver(c).is_none())
+            .or_else(|| self.grade.vazia())
+            .or(self.selecionado)
+            .unwrap_or((0, 0))
+    }
+
+    /// Examina o arquivo em segundo plano e o coloca na célula. O que está no
+    /// ar não muda, a não ser que `tocar` seja verdadeiro.
+    pub fn carregar(
+        &mut self,
+        caminho: PathBuf,
+        celula: Celula,
+        tocar: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (camada, coluna) = celula;
+        self.cargas[camada][coluna] += 1;
+        let carga = self.cargas[camada][coluna];
+        // Na medição a miniatura não é gerada, para não pesar na conta.
+        let com_miniatura = self.medicao.is_none();
+        cx.spawn_in(window, async move |principal, cx| {
+            let tarefa = cx.background_spawn(async move {
+                let info = video::examinar(&caminho)?;
+                let tamanho = video::caber(info.largura, info.altura, MINIATURA);
+                let miniatura = com_miniatura
+                    .then(|| video::miniatura(&caminho, tamanho))
+                    .transpose()?
+                    .and_then(|dados| imagem(tamanho, dados));
+                let nome = caminho
+                    .file_stem()
+                    .unwrap_or(caminho.as_os_str())
+                    .to_string_lossy()
+                    .into_owned();
+                Ok::<_, Erro>(Clipe {
+                    caminho,
+                    nome,
+                    info,
+                    miniatura,
+                    repetir: true,
+                })
+            });
+            let resultado = tarefa.await;
+            principal
+                .update_in(cx, |p, window, cx| {
+                    // Outro arquivo foi pedido para a célula nesse meio tempo.
+                    if p.cargas[camada][coluna] != carga {
+                        return;
+                    }
+                    match resultado {
+                        Ok(clipe) => {
+                            p.aviso = None;
+                            let antigo = p.grade.trocar(celula, Some(clipe));
+                            p.soltar_miniatura(antigo, cx);
+                            if tocar {
+                                p.disparar(celula, window, cx);
+                            }
+                        }
+                        // A saída não é afetada: só avisa.
+                        Err(erro) => p.avisar(erro, cx),
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Arquivos soltos numa célula ocupam as colunas seguintes da camada.
+    fn soltar_na_celula(
+        &mut self,
+        caminhos: &[PathBuf],
+        (camada, coluna): Celula,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (caminho, coluna) in caminhos.iter().zip(coluna..COLUNAS) {
+            self.carregar(caminho.clone(), (camada, coluna), false, window, cx);
+        }
+        self.selecionado = Some((camada, coluna));
+    }
+
+    /// Abrir, ou soltar fora da grade: carrega e toca, como na 0.2.0.
+    pub fn abrir(&mut self, caminho: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let celula = self.destino_livre();
+        self.selecionado = Some(celula);
+        self.carregar(caminho, celula, true, window, cx);
+    }
+
+    /// Limite de decodificação: o maior monitor.
+    fn limite(&self) -> (u32, u32) {
+        self.telas
+            .iter()
+            .map(|t| t.pixels)
+            .max_by_key(|(l, a)| u64::from(*l) * u64::from(*a))
+            .unwrap_or((1920, 1080))
+    }
+
+    /// Põe o clipe no ar. O anterior continua até o primeiro quadro do novo.
+    fn disparar(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
+        self.atualizar_telas(window, cx);
+        let limite = self.limite();
+        let Some(clipe) = self.grade.ver(celula) else {
+            return;
+        };
+        let tamanho = video::caber(clipe.info.largura, clipe.info.altura, limite);
+        let pedido = Instant::now();
+        match Reproducao::iniciar(&clipe.caminho, clipe.info.clone(), tamanho, clipe.repetir) {
+            Ok(reproducao) => {
+                self.selecionado = Some(celula);
+                self.previa_arquivo = None;
+                self.proximo = Some((Ativo { celula, reproducao }, pedido));
+                self.sincronizar_fader_camada(window, cx);
+            }
+            Err(erro) => self.avisar(erro, cx),
+        }
+        cx.notify();
+    }
+
+    fn disparar_coluna(&mut self, coluna: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(celula) = self.grade.da_coluna(coluna) {
+            self.disparar(celula, window, cx);
+        }
+    }
+
+    fn selecionar(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
+        self.selecionado = Some(celula);
+        self.previa_arquivo = None;
+        self.sincronizar_fader_camada(window, cx);
+        cx.notify();
+    }
+
+    fn ejetar(&mut self, camada: usize, cx: &mut Context<Self>) {
+        if self
+            .proximo
+            .as_ref()
+            .is_some_and(|(a, _)| a.celula.0 == camada)
+        {
+            self.proximo = None;
+        }
+        if self.no_ar.as_ref().is_some_and(|a| a.celula.0 == camada) {
+            self.tirar_do_ar(cx);
+        }
+        cx.notify();
+    }
+
+    fn tirar_do_ar(&mut self, cx: &mut Context<Self>) {
+        self.no_ar = None;
+        self.quadro = Quadro::default();
+        self.publicar(cx);
+    }
+
+    fn limpar(&mut self, celula: Celula, cx: &mut Context<Self>) {
+        if self.no_ar.as_ref().is_some_and(|a| a.celula == celula)
+            || self
+                .proximo
+                .as_ref()
+                .is_some_and(|(a, _)| a.celula == celula)
+        {
+            self.ejetar(celula.0, cx);
+        }
+        self.cargas[celula.0][celula.1] += 1;
+        let antigo = self.grade.trocar(celula, None);
+        self.soltar_miniatura(antigo, cx);
+        cx.notify();
+    }
+
+    fn soltar_miniatura(&mut self, clipe: Option<Clipe>, cx: &mut Context<Self>) {
+        if let Some(imagem) = clipe.and_then(|c| c.miniatura) {
+            cx.drop_image(imagem, None);
+        }
+    }
+
+    fn renomear(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(clipe) = self.grade.ver(celula) else {
+            return;
+        };
+        let nome = clipe.nome.clone();
+        let campo = cx.new(|cx| InputState::new(window, cx).default_value(nome));
+        let assinatura = cx.subscribe(&campo, |p, _, evento: &InputEvent, cx| {
+            if matches!(evento, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                p.terminar_renome(true, cx);
+            }
+        });
+        campo.focus_handle(cx).focus(window, cx);
+        self.selecionado = Some(celula);
+        self.renomeando = Some((celula, campo, assinatura));
+        cx.notify();
+    }
+
+    fn terminar_renome(&mut self, gravar: bool, cx: &mut Context<Self>) {
+        let Some((celula, campo, _)) = self.renomeando.take() else {
+            return;
+        };
+        let nome = campo.read(cx).value().trim().to_string();
+        if let Some(clipe) = self.grade.ver_mut(celula)
+            && gravar
+            && !nome.is_empty()
+        {
+            clipe.nome = nome;
+        }
+        cx.notify();
+    }
+
+    // --- Transporte -----------------------------------------------------
+
+    /// Clipe que o painel Clip controla: o selecionado, ou o que está no ar.
+    fn celula_do_painel(&self) -> Option<Celula> {
+        self.selecionado
+            .filter(|&c| self.grade.ver(c).is_some())
+            .or_else(|| self.no_ar.as_ref().map(|a| a.celula))
+    }
+
+    fn tocar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(celula) = self.celula_do_painel() else {
+            return;
+        };
+        match &mut self.no_ar {
+            Some(a) if a.celula == celula && !a.reproducao.terminou() => {
+                a.reproducao.pausar(false);
+            }
+            _ => self.disparar(celula, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn pausar(&mut self, cx: &mut Context<Self>) {
+        let celula = self.celula_do_painel();
+        if let Some(a) = &mut self.no_ar
+            && Some(a.celula) == celula
+        {
+            a.reproducao.pausar(true);
+        }
+        cx.notify();
+    }
+
+    fn alternar_repeticao(&mut self, cx: &mut Context<Self>) {
+        let Some(celula) = self.celula_do_painel() else {
+            return;
+        };
+        let Some(clipe) = self.grade.ver_mut(celula) else {
+            return;
+        };
+        clipe.repetir = !clipe.repetir;
+        let repetir = clipe.repetir;
+        let proximo = self.proximo.as_mut().map(|(a, _)| a);
+        for ativo in self.no_ar.as_mut().into_iter().chain(proximo) {
+            if ativo.celula == celula {
+                ativo.reproducao.repetir(repetir);
+            }
+        }
+        cx.notify();
+    }
+
+    // --- Imagem ---------------------------------------------------------
+
+    fn camada_atual(&self) -> usize {
+        self.celula_do_painel().map_or(0, |c| c.0)
+    }
+
+    fn sincronizar_fader_camada(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let valor = self.opacidades[self.camada_atual()];
+        self.fader_camada
+            .update(cx, |s, cx| s.set_value(valor, window, cx));
+    }
+
+    fn opacidade_camada(
+        &mut self,
+        camada: usize,
+        valor: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.opacidades[camada] = valor;
+        self.faders[camada].update(cx, |s, cx| s.set_value(valor, window, cx));
+        self.sincronizar_fader_camada(window, cx);
+        self.publicar(cx);
+    }
+
+    fn opacidade_da_composicao(&mut self, valor: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.opacidade_composicao = valor;
+        self.fader_composicao
+            .update(cx, |s, cx| s.set_value(valor, window, cx));
+        self.publicar(cx);
+    }
+
+    fn alternar_oculta(&mut self, camada: usize, cx: &mut Context<Self>) {
+        self.ocultas[camada] = !self.ocultas[camada];
+        self.publicar(cx);
+    }
+
+    fn alternar_apagao(&mut self, cx: &mut Context<Self>) {
+        self.apagao = !self.apagao;
+        self.publicar(cx);
+    }
+
+    /// Opacidade final do que está no ar.
+    fn opacidade(&self) -> f32 {
+        match &self.no_ar {
+            Some(a) if !self.apagao && !self.ocultas[a.celula.0] => {
+                self.opacidades[a.celula.0] * self.opacidade_composicao
+            }
+            _ => 0.,
+        }
+    }
+
+    /// Manda o quadro atual para a saída e para o monitor.
+    fn publicar(&mut self, cx: &mut Context<Self>) {
+        self.quadro.opacidade = self.opacidade();
+        if let Some(saida) = self.saida {
+            let copia = self.quadro.clone();
+            saida
+                .update(cx, |saida, _, cx| {
+                    saida.quadro = copia;
+                    cx.notify();
+                })
+                .ok();
+        }
+        self.monitor = self.quadro.clone();
+        cx.notify();
+        self.soltar_imagens_antigas(cx);
+    }
+
+    /// Sem isto o atlas do GPUI guardaria um quadro novo a cada atualização.
+    fn soltar_imagens_antigas(&mut self, cx: &mut Context<Self>) {
+        let no_monitor = self.monitor.imagem.clone();
+        let atual = self.quadro.imagem.clone();
+        let na_saida = self
+            .saida
+            .and_then(|s| s.read_with(cx, |s, _| s.quadro.imagem.clone()).ok())
+            .flatten();
+        let mut antigas = Vec::new();
+        self.imagens.retain(|imagem| {
+            let em_uso = [&no_monitor, &atual, &na_saida]
+                .into_iter()
+                .flatten()
+                .any(|a| a.id == imagem.id);
+            if !em_uso {
+                antigas.push(imagem.clone());
+            }
+            em_uso
+        });
+        for imagem in antigas {
+            cx.drop_image(imagem, None);
+        }
+    }
+
+    /// Recebe um quadro novo do clipe no ar.
+    fn mostrar(&mut self, dados: Vec<u8>, cx: &mut Context<Self>) {
+        let Some(ativo) = &self.no_ar else {
+            return;
+        };
+        // Com a saída aberta, o monitor cai para cerca de 10 fps e deixa o
+        // desenho para quem o público vê.
+        let passo = ((ativo.reproducao.info.fps / 10.0).round() as u64).max(1);
+        let Some(imagem) = imagem(ativo.reproducao.tamanho, dados) else {
+            return;
+        };
+        self.numero += 1;
+        self.imagens.push(imagem.clone());
+        self.quadro = Quadro {
+            imagem: Some(imagem),
+            numero: self.numero,
+            opacidade: self.opacidade(),
+        };
+        let mut com_saida = false;
+        if let Some(saida) = self.saida {
+            let copia = self.quadro.clone();
+            com_saida = saida
+                .update(cx, |saida, _, cx| {
+                    saida.quadro = copia;
+                    cx.notify();
+                })
+                .is_ok();
+        }
+        if !com_saida || self.numero >= self.monitor.numero + passo {
+            self.monitor = self.quadro.clone();
+            cx.notify();
+        }
+        self.soltar_imagens_antigas(cx);
+    }
+
+    /// Avança o vídeo. Devolve quanto esperar até a próxima chamada.
+    pub fn avancar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Duration {
+        const POUCO: Duration = Duration::from_millis(2);
+        let agora = Instant::now();
+        if self.abrindo_saida {
+            return POUCO;
+        }
+        if let Some((segundos, aberto_em)) = self.medicao {
+            match self.no_ar.as_ref().and_then(|a| a.reproducao.inicio) {
+                Some(inicio) if (agora - inicio).as_secs_f64() >= segundos => {
+                    self.concluir_medicao(cx);
+                }
+                None if agora - aberto_em > ESPERA_PRIMEIRO_QUADRO => {
+                    self.falhar("Nenhum quadro foi exibido.".into(), cx);
+                }
+                _ => {}
+            }
+        }
+
+        // Clipe disparado: entra quando o primeiro quadro chega.
+        if let Some((ativo, pedido)) = &mut self.proximo {
+            let pedido = *pedido;
+            match ativo.reproducao.avancar(agora) {
+                Passo::Quadro(dados) => {
+                    if std::env::var_os("OPENLUME_LOG").is_some() {
+                        eprintln!("disparo_ms={}", pedido.elapsed().as_millis());
+                    }
+                    self.no_ar = self.proximo.take().map(|(a, _)| a);
+                    // Na medição, a saída abre com o vídeo já pronto.
+                    self.mostrar(dados, cx);
+                    if std::mem::take(&mut self.abrir_saida_ao_tocar) {
+                        self.abrir_saida(None, window, cx);
+                    }
+                    cx.notify();
+                    return POUCO;
+                }
+                Passo::Falhou(erro) => {
+                    self.proximo = None;
+                    self.parou(erro, cx);
+                }
+                Passo::Nada => {}
+            }
+        }
+
+        let esperando = self.proximo.is_some();
+        let Some(ativo) = &mut self.no_ar else {
+            return if esperando {
+                POUCO
+            } else {
+                Duration::from_millis(30)
+            };
+        };
+        match ativo.reproducao.avancar(agora) {
+            Passo::Quadro(dados) => {
+                let terminou = ativo.reproducao.terminou();
+                let vence = ativo.reproducao.proximo().unwrap_or(agora);
+                self.mostrar(dados, cx);
+                if terminou {
+                    cx.notify();
+                }
+                if esperando {
+                    POUCO
+                } else {
+                    vence
+                        .saturating_duration_since(Instant::now())
+                        .max(POUCO / 2)
+                }
+            }
+            Passo::Falhou(erro) => {
+                // Só o que falhou sai do ar; um disparo já pedido continua.
+                self.tirar_do_ar(cx);
+                self.parou(erro, cx);
+                POUCO
+            }
+            Passo::Nada if ativo.reproducao.pausado() && !esperando => Duration::from_millis(15),
+            Passo::Nada => POUCO,
+        }
+    }
+
+    fn parou(&mut self, detalhe: String, cx: &mut Context<Self>) {
+        let texto = format!(
+            "{} {detalhe}",
+            self.t("A decodificação do vídeo parou.", "Video decoding stopped.")
+        );
+        if self.medicao.is_some() {
+            self.falhar(texto.clone(), cx);
+        }
+        self.aviso = Some(texto);
+        cx.notify();
+    }
+
+    fn concluir_medicao(&mut self, cx: &mut Context<Self>) {
+        let Some(Ativo { reproducao, .. }) = &self.no_ar else {
+            return;
+        };
+        let agora = Instant::now();
+        let segundos = reproducao
+            .inicio
+            .map_or(0.0, |inicio| (agora - inicio).as_secs_f64());
+        let exibidos = reproducao.contador.total();
+        let cheia = self
+            .saida
+            .and_then(|s| s.update(cx, |_, w, _| w.is_fullscreen()).ok());
+        println!(
+            "medida fps_origem={:.2} fps_exibido={:.2} quadros_exibidos={exibidos} \
+             quadros_perdidos={} segundos={segundos:.2} resolucao={}x{} saida={}",
+            reproducao.info.fps,
+            exibidos as f64 / segundos.max(0.001),
+            reproducao.perdidos(agora),
+            reproducao.tamanho.0,
+            reproducao.tamanho.1,
+            match cheia {
+                Some(true) => "tela_cheia",
+                Some(false) => "janela",
+                None => "nao",
+            },
+        );
+        if exibidos == 0 {
+            eprintln!("Erro: nenhum quadro foi exibido.");
+        }
+        self.encerrar(i32::from(exibidos == 0), cx);
+    }
+
+    // --- Arquivos -------------------------------------------------------
+
+    pub fn escolher_arquivo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let resposta = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.t("Abrir", "Open").to_string().into()),
+        });
+        cx.spawn_in(window, async move |principal, cx| {
+            let resposta = resposta.await;
+            principal
+                .update_in(cx, |p, window, cx| match resposta {
+                    Ok(Ok(Some(caminhos))) => {
+                        if let Some(caminho) = caminhos.into_iter().next() {
+                            p.abrir(caminho, window, cx);
+                        }
+                    }
+                    Ok(Ok(None)) | Err(_) => {}
+                    Ok(Err(erro)) => {
+                        let texto = p.t(
+                            "Não foi possível abrir a janela de arquivos. Arraste o vídeo para \
+                             cá ou rode: openlume <arquivo>. Detalhe:",
+                            "Could not open the file dialog. Drag the video here or run: \
+                             openlume <file>. Detail:",
+                        );
+                        p.aviso = Some(format!("{texto} {erro}"));
+                        cx.notify();
+                    }
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    fn ir_para(&mut self, pasta: PathBuf, cx: &mut Context<Self>) {
+        self.itens = listar_pasta(&pasta);
+        self.pasta = pasta;
+        cx.notify();
+    }
+
+    /// Mostra um arquivo do painel Files na prévia, sem mexer na saída.
+    fn ver_arquivo(&mut self, caminho: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.previa_arquivo = Some((caminho.clone(), None));
+        cx.spawn_in(window, async move |principal, cx| {
+            let pedido = caminho.clone();
+            let resultado = cx
+                .background_spawn(async move {
+                    let info = video::examinar(&pedido)?;
+                    let tamanho = video::caber(info.largura, info.altura, MINIATURA);
+                    let dados = video::miniatura(&pedido, tamanho)?;
+                    Ok::<_, Erro>(imagem(tamanho, dados))
+                })
+                .await;
+            principal
+                .update(cx, |p, cx| {
+                    if p.previa_arquivo.as_ref().map(|a| &a.0) != Some(&caminho) {
+                        return;
+                    }
+                    match resultado {
+                        Ok(nova) => {
+                            if let Some((_, antiga)) = p.previa_arquivo.replace((caminho, nova))
+                                && let Some(antiga) = antiga
+                            {
+                                cx.drop_image(antiga, None);
+                            }
+                        }
+                        Err(erro) => {
+                            p.previa_arquivo = None;
+                            p.avisar(erro, cx);
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    // --- Saída ----------------------------------------------------------
+
+    pub fn atualizar_telas(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let novas = telas::listar(window, cx);
+        if novas.len() != self.telas.len() {
+            cx.notify();
+        }
+        self.telas = novas;
+        if let Some(saida) = self.saida {
+            saida
+                .update(cx, |_, window, _| telas::esconder_ponteiro(window))
+                .ok();
+        }
+    }
+
+    fn segunda_tela(&self) -> Option<telas::Tela> {
+        if self.telas.iter().any(|t| t.da_janela) {
+            self.telas.iter().find(|t| !t.da_janela).copied()
+        } else {
+            self.telas.get(1).copied()
+        }
+    }
+
+    /// Abre a saída no monitor `indice`, ou no que não é o da janela principal.
+    pub fn abrir_saida(
+        &mut self,
+        indice: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saida.is_some() || self.abrindo_saida {
+            return;
+        }
+        self.abrindo_saida = true;
+        self.atualizar_telas(window, cx);
+        let destino = telas::posicionamento_possivel(window)
+            .then(|| match indice {
+                Some(i) => self.telas.get(i).copied(),
+                None => self.segunda_tela(),
+            })
+            .flatten();
+        let area = match destino {
+            Some(tela) => Bounds::new(
+                point(px(tela.x + 40.), px(tela.y + 40.)),
+                size(px(tela.largura / 2.), px(tela.altura / 2.)),
+            ),
+            None => Bounds::centered(None, size(px(640.), px(360.)), cx),
+        };
+        let titulo = self.t("OpenLume: saída", "OpenLume: output").to_string();
+        let opcoes = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(area)),
+            display_id: destino.and_then(|t| t.id),
+            titlebar: Some(TitlebarOptions {
+                title: Some(titulo.clone().into()),
+                ..Default::default()
+            }),
+            app_id: Some("openlume".into()),
+            inactive_frame_interval: None,
+            ..Default::default()
+        };
+        let quadro = self.quadro.clone();
+        let contador = self
+            .no_ar
+            .as_ref()
+            .map(|a| a.reproducao.contador.clone())
+            .unwrap_or_default();
+        let aberta = cx.open_window(opcoes, move |window, cx| {
+            window.set_window_title(&titulo);
+            if let Some(tela) = destino {
+                window.on_next_frame(move |window, _| {
+                    telas::mover_para(window, &tela);
+                    window.toggle_fullscreen();
+                });
+            }
+            cx.new(|_| Saida { quadro, contador })
+        });
+        cx.spawn(async move |principal, cx| {
+            let aberta = aberta.await;
+            principal
+                .update(cx, |p, cx| {
+                    p.abrindo_saida = false;
+                    match aberta {
+                        Ok(saida) => p.saida = Some(saida),
+                        Err(erro) => {
+                            let texto = p.t(
+                                "Não foi possível abrir a saída:",
+                                "Could not open the output:",
+                            );
+                            p.aviso = Some(format!("{texto} {erro}"));
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn fechar_saida(&mut self, cx: &mut Context<Self>) {
+        if let Some(saida) = self.saida.take() {
+            saida.update(cx, |_, window, _| window.remove_window()).ok();
+            cx.notify();
+        }
+    }
+
+    /// A janela de saída foi fechada pelo sistema.
+    pub fn saida_fechada(&mut self, id: gpui_kit::WindowId, cx: &mut Context<Self>) {
+        if self.saida.is_some_and(|s| s.window_id() == id) {
+            self.saida = None;
+            cx.notify();
+        }
+    }
+
+    // --- Teclado --------------------------------------------------------
+
+    /// Devolve `true` se a tecla foi usada e não deve seguir adiante.
+    pub fn tecla(
+        &mut self,
+        tecla: &gpui_kit::Keystroke,
+        na_saida: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.renomeando.is_some() {
+            if tecla.key == "escape" {
+                self.terminar_renome(false, cx);
+                return true;
+            }
+            return false;
+        }
+        let modificada = tecla.modifiers.control || tecla.modifiers.platform;
+        match tecla.key.as_str() {
+            "escape" if self.ajuda_aberta => self.ajuda_aberta = false,
+            // Com um menu aberto, o Esc só fecha o menu.
+            "escape" if self.menu_aberto => return false,
+            "escape" => {
+                let principal = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    principal.update(cx, |p, cx| p.fechar_saida(cx)).ok();
+                });
+            }
+            // Adiados: a tecla pode vir da própria janela de saída, que só pode
+            // ser atualizada ou fechada depois de sair da pilha do GPUI.
+            "space" => {
+                let principal = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    principal.update(cx, |p, cx| p.alternar_apagao(cx)).ok();
+                });
+            }
+            "f" if na_saida => window.toggle_fullscreen(),
+            "d" if modificada && tecla.modifiers.shift => {
+                let principal = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    principal.update(cx, |p, cx| p.fechar_saida(cx)).ok();
+                });
+            }
+            "delete" if !na_saida => {
+                if let Some(celula) = self.selecionado {
+                    self.limpar(celula, cx);
+                }
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+}
+
+/// O ffmpeg entrega BGRA, a ordem que o GPUI espera.
+fn imagem((largura, altura): (u32, u32), dados: Vec<u8>) -> Option<Arc<RenderImage>> {
+    image::RgbaImage::from_raw(largura, altura, dados)
+        .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+}
