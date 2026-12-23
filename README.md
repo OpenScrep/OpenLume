@@ -2,9 +2,63 @@
 
 O projeto está em fase inicial.
 
-Hoje ele é só o aplicativo base para desktop: uma janela com o título "OpenLume" e um botão que conta cliques. Ainda não há funções de VJ. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
+Hoje o aplicativo toca um vídeo em repetição, com pré-visualização na janela principal e saída em tela cheia numa segunda tela. Ainda não há áudio, mistura, efeitos nem mapeamento. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
 
-Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GPUI Kit](https://github.com/longbridge/gpui-kit) (dependência única, versão fixada em 1.1.0).
+Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GPUI Kit](https://github.com/longbridge/gpui-kit) (versão fixada em 1.1.0).
+
+## Como usar
+
+1. Instale o ffmpeg (veja abaixo). O pacote da release não o inclui.
+2. Abra o vídeo com o botão **Abrir vídeo**, arrastando o arquivo para a janela ou na linha de comando: `openlume video.mp4`.
+3. Clique em **Saída na segunda tela**. A imagem vai para a tela onde a janela principal não está, em tela cheia, com a proporção mantida e fundo preto.
+4. Para encerrar a saída, aperte **Esc** ou clique em **Encerrar saída (Esc)**.
+
+Com uma tela só, o botão é **Saída em janela**. Na janela de saída, a tecla **F** liga e desliga a tela cheia.
+
+O vídeo sempre toca em repetição. Não há pausa nem áudio. Se um arquivo não puder ser aberto, o vídeo atual continua tocando e o erro aparece na janela.
+
+A linha abaixo da pré-visualização mostra os quadros por segundo (fps) do arquivo, os exibidos no último segundo e os quadros perdidos. Com a saída aberta, os números se referem a ela, e a pré-visualização cai para cerca de 15 fps.
+
+### ffmpeg
+
+O OpenLume usa os programas `ffmpeg` e `ffprobe` como processos separados; nada é linkado. Ele procura primeiro na pasta do próprio executável e depois no PATH. A release não distribui o ffmpeg; se um dia for distribuído junto do aplicativo, use um build **LGPL** (por exemplo, os `lgpl` de [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases)); pacotes de distribuições Linux costumam ser GPL e servem para uso local.
+
+- Ubuntu/Debian: `sudo apt install ffmpeg`
+- Windows: `winget install --id Gyan.FFmpeg -e`
+
+Depois de instalar, feche e abra o OpenLume de novo.
+
+### Formatos testados
+
+| Contêiner | Codec | Resolução e taxa |
+| --- | --- | --- |
+| MP4 | H.264 | 1920x1080 a 30 e 60 fps |
+| WebM | VP9 | 1920x1080 a 30 e 60 fps |
+| MP4 | H.264 | 1440x1080 (4:3) e 1080x1920 (vertical) a 30 fps |
+
+Testado com vídeos sintéticos, no Linux com X11 e ffmpeg 8.1 LGPL. Outros formatos que o ffmpeg decodifica podem funcionar, mas não foram testados.
+
+### Medir a fluidez
+
+```bash
+openlume video.mp4 --medir 15          # só a janela principal
+openlume video.mp4 --saida --medir 15  # com a saída aberta
+```
+
+Toca pelo tempo pedido (contados do primeiro quadro), imprime uma linha e sai:
+
+```text
+medida fps_origem=30.00 fps_exibido=21.06 quadros_exibidos=316 quadros_perdidos=134 segundos=15.00 resolucao=1920x1080 saida=nao
+```
+
+`saida` é `tela_cheia`, `janela` ou `nao`. Códigos de saída: `0` exibiu quadros; `1` nenhum quadro exibido ou erro no vídeo; `2` uso incorreto. No Windows, redirecione a saída para um arquivo ou outro programa (`openlume video.mp4 --medir 10 > medida.txt`).
+
+### Limites conhecidos
+
+- No Linux com Wayland o programa não escolhe o monitor: arraste a janela de saída para a segunda tela e aperte **F**.
+- O ponteiro do mouse aparece na saída se for levado para a segunda tela.
+- Sem placa de vídeo (renderização por software), 1080p não chega à taxa do arquivo.
+- O diálogo **Abrir vídeo** no Linux depende do `xdg-desktop-portal`, presente nos ambientes de trabalho comuns.
 
 ## Instalar as dependências
 
@@ -39,6 +93,8 @@ Na pasta do projeto, em qualquer um dos três sistemas:
 ```bash
 cargo run --locked
 ```
+
+Para tocar vídeos é preciso o ffmpeg (veja "ffmpeg").
 
 A primeira compilação baixa e compila muitas bibliotecas e demora vários minutos. Para uma versão otimizada, use `cargo run --release --locked`.
 

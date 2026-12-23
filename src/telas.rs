@@ -1,0 +1,150 @@
+//! Lista os monitores e posiciona a janela de saída.
+//!
+//! No Linux com X11 o GPUI informa uma única "tela" que cobre todos os
+//! monitores, por isso eles são consultados pela extensão RandR. No Windows e no
+//! macOS vale `cx.displays()`. No Wayland o programa não pode escolher o monitor.
+
+use gpui_kit::{App, DisplayId, Window};
+
+/// Um monitor, em pixels lógicos do GPUI.
+#[derive(Debug, Clone, Copy)]
+pub struct Tela {
+    pub id: Option<DisplayId>,
+    pub x: f32,
+    pub y: f32,
+    pub largura: f32,
+    pub altura: f32,
+    /// Tamanho em pixels reais, usado para limitar a decodificação.
+    pub pixels: (u32, u32),
+    /// É o monitor onde está a janela principal.
+    pub da_janela: bool,
+}
+
+/// `false` quando o sistema não deixa o programa escolher o monitor (Wayland).
+pub fn posicionamento_possivel(window: &Window) -> bool {
+    #[cfg(target_os = "linux")]
+    return x11::identificador(window).is_some();
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        true
+    }
+}
+
+pub fn listar(window: &Window, cx: &App) -> Vec<Tela> {
+    #[cfg(target_os = "linux")]
+    if let Some(telas) = x11::listar(window) {
+        return telas;
+    }
+    let atual = window.display(cx).map(|tela| tela.id());
+    let escala = window.scale_factor();
+    cx.displays()
+        .iter()
+        .map(|tela| {
+            let area = tela.bounds();
+            let (largura, altura) = (f32::from(area.size.width), f32::from(area.size.height));
+            Tela {
+                id: Some(tela.id()),
+                x: f32::from(area.origin.x),
+                y: f32::from(area.origin.y),
+                largura,
+                altura,
+                pixels: ((largura * escala) as u32, (altura * escala) as u32),
+                da_janela: Some(tela.id()) == atual,
+            }
+        })
+        .collect()
+}
+
+/// Leva a janela recém-aberta para o monitor (necessário no X11).
+pub fn mover_para(window: &Window, tela: &Tela) {
+    #[cfg(target_os = "linux")]
+    x11::mover(window, tela);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, tela);
+}
+
+#[cfg(target_os = "linux")]
+mod x11 {
+    use super::Tela;
+    use gpui_kit::Window;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::randr::ConnectionExt as _;
+    use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _};
+
+    pub fn identificador(window: &Window) -> Option<u32> {
+        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+            RawWindowHandle::Xcb(janela) => Some(janela.window.get()),
+            RawWindowHandle::Xlib(janela) => u32::try_from(janela.window).ok(),
+            _ => None,
+        }
+    }
+
+    pub fn listar(window: &Window) -> Option<Vec<Tela>> {
+        let janela = identificador(window)?;
+        let (conexao, numero) = x11rb::connect(None).ok()?;
+        let raiz = conexao.setup().roots.get(numero)?.root;
+        let monitores = conexao
+            .randr_get_monitors(raiz, true)
+            .ok()?
+            .reply()
+            .ok()?
+            .monitors;
+        let tamanho = conexao.get_geometry(janela).ok()?.reply().ok()?;
+        let centro = conexao
+            .translate_coordinates(
+                janela,
+                raiz,
+                (tamanho.width / 2) as i16,
+                (tamanho.height / 2) as i16,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        let escala = window.scale_factor();
+        let dentro = |ponto: i16, inicio: i16, tamanho: u16| {
+            let ponto = i32::from(ponto);
+            ponto >= i32::from(inicio) && ponto < i32::from(inicio) + i32::from(tamanho)
+        };
+        let mut atual_marcada = false;
+        Some(
+            monitores
+                .iter()
+                .map(|m| {
+                    let da_janela = !atual_marcada
+                        && dentro(centro.dst_x, m.x, m.width)
+                        && dentro(centro.dst_y, m.y, m.height);
+                    atual_marcada |= da_janela;
+                    Tela {
+                        id: None,
+                        x: f32::from(m.x) / escala,
+                        y: f32::from(m.y) / escala,
+                        largura: f32::from(m.width) / escala,
+                        altura: f32::from(m.height) / escala,
+                        pixels: (u32::from(m.width), u32::from(m.height)),
+                        da_janela,
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    pub fn mover(window: &Window, tela: &Tela) {
+        let Some(janela) = identificador(window) else {
+            return;
+        };
+        let Ok((conexao, _)) = x11rb::connect(None) else {
+            return;
+        };
+        let escala = window.scale_factor();
+        let posicao = ConfigureWindowAux::new()
+            .x((tela.x * escala) as i32 + 40)
+            .y((tela.y * escala) as i32 + 40);
+        if conexao.configure_window(janela, &posicao).is_ok() {
+            let _ = conexao.flush();
+            // Ida e volta: garante que o servidor recebeu antes da tela cheia.
+            let _ = conexao.get_input_focus().map(|r| r.reply());
+        }
+    }
+}
