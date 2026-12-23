@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, Entity, RenderImage, TitlebarOptions,
-    WindowBounds, WindowHandle, WindowOptions, point, px, size,
+    AnyWindowHandle, AppContext as _, Bounds, Context, Entity, Pixels, RenderImage,
+    TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
 
 use super::Principal;
@@ -51,6 +51,12 @@ pub(super) struct Saidas {
     pub(super) aviso: Option<String>,
     /// Screen que o editor está mostrando no Output Transformation.
     previa: Option<usize>,
+    /// Monitores ligados na última conferência.
+    presentes: Vec<Monitor>,
+    /// Screens cujo monitor está desconectado: a saída delas fica suspensa.
+    ausentes: Vec<String>,
+    /// Respostas de antes desta geração falam de uma lista de screens que mudou.
+    geracao_das_screens: u64,
 }
 
 impl Saidas {
@@ -82,6 +88,9 @@ impl Saidas {
             editor: None,
             aviso: None,
             previa: None,
+            presentes: Vec::new(),
+            ausentes: Vec::new(),
+            geracao_das_screens: 0,
         }
     }
 
@@ -99,7 +108,8 @@ impl Saidas {
     }
 
     pub fn pendente(&self) -> bool {
-        self.pedidos > 0 && self.respondido != (self.pedido.0, self.pedido.1)
+        // Pedido zerado (ligar ou desligar o Test Card): nada a esperar.
+        self.pedido.2 != 0 && self.respondido != (self.pedido.0, self.pedido.1)
     }
 
     pub fn media_ms(&self) -> Option<f64> {
@@ -153,10 +163,14 @@ impl Saidas {
     /// Quadro que a screen mostra agora.
     fn quadro_da_screen(&self, screen: usize, original: &Quadro, apagao: bool) -> Quadro {
         if !self.precisa_mapear(screen) {
-            return original.clone();
+            return Quadro {
+                composicao: true,
+                ..original.clone()
+            };
         }
         let pronto = self.prontos.iter().find(|(s, _, _)| *s == screen);
         Quadro {
+            composicao: false,
             imagem: pronto.map(|p| p.1.clone()),
             numero: pronto.map_or(0, |p| p.2),
             // O padrão de teste aparece mesmo sem clipe no ar.
@@ -176,10 +190,26 @@ impl Saidas {
     }
 }
 
+/// O tamanho pedido é o do conteúdo: sobra lugar para a barra de título e as
+/// bordas dentro da área útil (a tela sem a barra de tarefas).
+fn area_do_editor(util: Bounds<Pixels>) -> Bounds<Pixels> {
+    const BORDA: f32 = 8.;
+    const TITULO: f32 = 32.;
+    let largura = (util.size.width - px(2. * BORDA)).min(px(1440.));
+    let altura = (util.size.height - px(TITULO + BORDA)).min(px(860.));
+    Bounds::new(
+        point(
+            util.origin.x + (util.size.width - largura) / 2.,
+            util.origin.y + px(TITULO) + (util.size.height - px(TITULO + BORDA) - altura) / 2.,
+        ),
+        size(largura, altura),
+    )
+}
+
 pub(super) fn monitor_de(tela: &Tela) -> Monitor {
     Monitor {
-        x: tela.x.round() as i32,
-        y: tela.y.round() as i32,
+        x: tela.origem.0,
+        y: tela.origem.1,
         largura: tela.pixels.0,
         altura: tela.pixels.1,
     }
@@ -199,24 +229,39 @@ impl Principal {
                 .update(cx, |_, window, _| telas::esconder_ponteiro(window))
                 .ok();
         }
-        // Monitor desconectado: a screen vira Virtual, sem travar.
         if !self.telas.is_empty() {
-            let presentes: Vec<Monitor> = self.telas.iter().map(monitor_de).collect();
-            let mut nova = (*self.mapa.config).clone();
-            let perdidas = nova.conferir_monitores(&presentes);
-            if !perdidas.is_empty() {
-                self.mapa.aviso = Some(format!(
+            self.conferir_telas(cx);
+        }
+    }
+
+    /// Monitor desconectado só suspende a saída: a escolha continua salva e a
+    /// janela volta quando ele reaparece.
+    fn conferir_telas(&mut self, cx: &mut Context<Self>) {
+        let presentes: Vec<Monitor> = self.telas.iter().map(monitor_de).collect();
+        let antes = std::mem::replace(&mut self.mapa.presentes, presentes.clone());
+        let ausentes = self.mapa.config.ausentes(&presentes);
+        if ausentes != self.mapa.ausentes {
+            self.mapa.aviso = (!ausentes.is_empty()).then(|| {
+                format!(
                     "{} {}",
                     self.t(
-                        "Monitor ausente. Screen agora é Virtual:",
-                        "Missing display. Screen is now Virtual:"
+                        "Monitor ausente. Saída suspensa até ele voltar:",
+                        "Missing display. Output suspended until it returns:"
                     ),
-                    perdidas.join(", ")
-                ));
-                self.definir_avancada(Arc::new(nova), cx);
-                self.guardar_avancada();
-            }
+                    ausentes.join(", ")
+                )
+            });
+            self.mapa.ausentes = ausentes;
+            cx.notify();
         }
+        if !antes.is_empty() && antes != presentes {
+            let meu = self.meu_monitor();
+            self.sincronizar_saidas(|m| !antes.contains(&m) && Some(m) != meu, cx);
+        }
+    }
+
+    fn meu_monitor(&self) -> Option<Monitor> {
+        self.telas.iter().find(|t| t.da_janela).map(monitor_de)
     }
 
     /// Ao abrir o programa: volta a última configuração.
@@ -231,12 +276,33 @@ impl Principal {
             );
         }
         // Não cobre o monitor do operador sozinho ao abrir.
-        let meu = self.telas.iter().find(|t| t.da_janela).map(monitor_de);
-        self.sincronizar_saidas(meu, cx);
+        let meu = self.meu_monitor();
+        self.sincronizar_saidas(|m| Some(m) != meu, cx);
     }
 
-    /// Abre e fecha janelas para que cada screen ligada a um monitor o ocupe.
-    fn sincronizar_saidas(&mut self, pular: Option<Monitor>, cx: &mut Context<Self>) {
+    /// O usuário escolheu um Device: só isto (e o botão de saída) religa.
+    pub(super) fn ligar_saida_em(&mut self, escolhido: Monitor, cx: &mut Context<Self>) {
+        self.mapa.desligadas = false;
+        let meu = self.meu_monitor();
+        self.sincronizar_saidas(|m| m == escolhido || Some(m) != meu, cx);
+        cx.notify();
+    }
+
+    /// Há screen ligada a um monitor presente, para "Turn Outputs On".
+    pub(super) fn pode_religar(&self) -> bool {
+        self.mapa.posicionavel
+            && self
+                .mapa
+                .config
+                .screens
+                .iter()
+                .any(|s| s.monitor.is_some_and(|m| self.mapa.presentes.contains(&m)))
+    }
+
+    /// Fecha as janelas que sobraram e abre as que faltam, entre os monitores
+    /// que `abrir` aceita. Desligado, nada abre.
+    fn sincronizar_saidas(&mut self, abrir: impl Fn(Monitor) -> bool, cx: &mut Context<Self>) {
+        let presentes: Vec<Monitor> = self.telas.iter().map(monitor_de).collect();
         let querem: Vec<Monitor> = if self.mapa.desligadas || !self.mapa.posicionavel {
             Vec::new()
         } else {
@@ -245,12 +311,17 @@ impl Principal {
                 .screens
                 .iter()
                 .filter_map(|s| s.monitor)
-                .filter(|&m| Some(m) != pular)
+                .filter(|m| presentes.contains(m))
                 .collect()
         };
+        let fica = |alvo: Option<Monitor>, manual: bool| {
+            alvo.is_none_or(|m| presentes.is_empty() || presentes.contains(&m))
+                && (manual || alvo.is_some_and(|m| querem.contains(&m)))
+        };
+        self.mapa.abrindo.retain(|a| fica(a.0, a.1));
         let mut fechar = Vec::new();
         self.mapa.janelas.retain(|j| {
-            let fica = j.manual || j.alvo.is_some_and(|m| querem.contains(&m));
+            let fica = fica(j.alvo, j.manual);
             if !fica {
                 fechar.push(j.handle);
             }
@@ -259,7 +330,7 @@ impl Principal {
         for handle in fechar {
             handle.update(cx, |_, w, _| w.remove_window()).ok();
         }
-        for monitor in querem {
+        for monitor in querem.into_iter().filter(|&m| abrir(m)) {
             let ocupado = self.mapa.janelas.iter().any(|j| j.alvo == Some(monitor))
                 || self.mapa.abrindo.iter().any(|a| a.0 == Some(monitor));
             let tela = self.telas.iter().find(|t| monitor_de(t) == monitor);
@@ -282,7 +353,7 @@ impl Principal {
     pub fn abrir_saida(&mut self, indice: Option<usize>, cx: &mut Context<Self>) {
         self.mapa.desligadas = false;
         if indice.is_none() && self.mapa.config.screens.iter().any(|s| s.monitor.is_some()) {
-            self.sincronizar_saidas(None, cx);
+            self.sincronizar_saidas(|_| true, cx);
             if self.mapa.abrindo() || self.mapa.ligada() {
                 return;
             }
@@ -299,7 +370,7 @@ impl Principal {
             })
             .flatten();
         self.abrir_janela(destino, true, cx);
-        self.sincronizar_saidas(None, cx);
+        self.sincronizar_saidas(|_| true, cx);
     }
 
     fn abrir_janela(&mut self, destino: Option<Tela>, manual: bool, cx: &mut Context<Self>) {
@@ -315,6 +386,8 @@ impl Principal {
         let titulo = self.t("OpenLume: saída", "OpenLume: output").to_string();
         let opcoes = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(area)),
+            // Em outro monitor, o teclado fica com o operador.
+            focus: destino.is_none_or(|t| t.da_janela),
             display_id: destino.and_then(|t| t.id),
             titlebar: Some(TitlebarOptions {
                 title: Some(titulo.clone().into()),
@@ -421,6 +494,16 @@ impl Principal {
             let quadro = self
                 .mapa
                 .quadro_da_screen(screen, &self.quadro, self.apagao);
+            // Enquanto o mapa não chega, a janela segura o que já mostrava em
+            // vez de piscar preto.
+            if quadro.imagem.is_none()
+                && quadro.opacidade > 0.
+                && self.mapa.precisa_mapear(screen)
+                && (self.quadro.imagem.is_some() || self.mapa.teste)
+            {
+                com_saida = true;
+                continue;
+            }
             let janela = &mut self.mapa.janelas[i];
             let copia = quadro.clone();
             let entregue = janela
@@ -428,6 +511,7 @@ impl Principal {
                 .update(cx, |saida, _, cx| {
                     let igual = saida.quadro.numero == copia.numero
                         && saida.quadro.opacidade == copia.opacidade
+                        && saida.quadro.composicao == copia.composicao
                         && saida.quadro.imagem.as_ref().map(|i| i.id)
                             == copia.imagem.as_ref().map(|i| i.id);
                     if !igual {
@@ -460,7 +544,7 @@ impl Principal {
         let pedido = (
             self.mapa.geracao,
             numero,
-            screens.len() + screens.iter().sum::<usize>() * 64,
+            screens.iter().fold(0, |mapa, s| mapa | 1usize << s),
         );
         if pedido == self.mapa.pedido {
             return;
@@ -491,6 +575,9 @@ impl Principal {
         self.mapa.respondido = (resultado.geracao, resultado.numero);
         self.mapa.tempo.0 += resultado.ms;
         self.mapa.tempo.1 += 1;
+        if resultado.geracao < self.mapa.geracao_das_screens {
+            return;
+        }
         // O apagão pode ter tirado o clipe enquanto o quadro era montado.
         if self.quadro.imagem.is_none() && !self.mapa.teste {
             return;
@@ -518,14 +605,27 @@ impl Principal {
             return;
         }
         let monitores = |c: &Avancada| c.screens.iter().map(|s| s.monitor).collect::<Vec<_>>();
-        let mudou_monitor = monitores(&nova) != monitores(&self.mapa.config);
-        let total = nova.screens.len();
+        let antes = monitores(&self.mapa.config);
+        let mudou_monitor = monitores(&nova) != antes;
+        let mudou_total = nova.screens.len() != self.mapa.config.screens.len();
         self.mapa.config = nova;
         self.mapa.geracao += 1;
-        self.mapa.prontos.retain(|p| p.0 < total);
+        // Os quadros prontos são por posição: não podem passar de uma screen
+        // para outra, nem voltar depois que ela ficou neutra.
+        if mudou_total {
+            self.mapa.prontos.clear();
+            self.mapa.geracao_das_screens = self.mapa.geracao;
+        } else {
+            let mut prontos = std::mem::take(&mut self.mapa.prontos);
+            prontos.retain(|p| self.mapa.precisa_mapear(p.0));
+            self.mapa.prontos = prontos;
+        }
         if mudou_monitor {
-            self.mapa.desligadas = false;
-            self.sincronizar_saidas(None, cx);
+            // Só os monitores recém-escolhidos abrem; desligado, nenhum.
+            self.sincronizar_saidas(|m| !antes.contains(&Some(m)), cx);
+            if !self.telas.is_empty() {
+                self.conferir_telas(cx);
+            }
         }
         self.publicar(cx);
     }
@@ -534,7 +634,7 @@ impl Principal {
     pub(super) fn guardar_avancada(&self) {
         if let Some(pasta) = config::pasta_do_programa() {
             let _ = std::fs::create_dir_all(&pasta);
-            let _ = std::fs::write(pasta.join("advanced.xml"), self.mapa.config.xml());
+            let _ = config::gravar(&pasta.join("advanced.xml"), &self.mapa.config.xml());
         }
     }
 
@@ -553,11 +653,13 @@ impl Principal {
         }
     }
 
-    /// Imagem da screen como sai, para o palco do editor.
-    pub(super) fn previa_da(&self, screen: usize) -> Option<Arc<RenderImage>> {
-        self.mapa
-            .quadro_da_screen(screen, &self.quadro, self.apagao)
-            .imagem
+    /// Imagem da screen como sai, para o palco do editor, e se ela ainda é o
+    /// quadro a enquadrar na composição.
+    pub(super) fn previa_da(&self, screen: usize) -> (Option<Arc<RenderImage>>, bool) {
+        let quadro = self
+            .mapa
+            .quadro_da_screen(screen, &self.quadro, self.apagao);
+        (quadro.imagem, quadro.composicao)
     }
 
     /// Monitores ligados e se cada um é o da janela principal.
@@ -579,14 +681,9 @@ impl Principal {
         {
             return;
         }
-        let tela = cx
-            .primary_display()
-            .map(|d| d.bounds().size)
-            .unwrap_or(size(px(1280.), px(800.)));
-        let area = Bounds::centered(
-            None,
-            size(tela.width.min(px(1440.)), tela.height.min(px(860.))),
-            cx,
+        let area = cx.primary_display().map_or_else(
+            || Bounds::centered(None, size(px(1280.), px(720.)), cx),
+            |d| area_do_editor(d.visible_bounds()),
         );
         let opcoes = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(area)),
@@ -615,5 +712,22 @@ impl Principal {
                 .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn editor_cabe_na_area_util() {
+        for (l, a) in [(1024., 728.), (1366., 728.), (1920., 1040.)] {
+            let area = area_do_editor(Bounds::new(point(px(0.), px(0.)), size(px(l), px(a))));
+            assert!(
+                area.origin.y >= px(32.) && area.bottom() <= px(a - 8.),
+                "{a}"
+            );
+            assert!(area.origin.x >= px(8.) && area.right() <= px(l - 8.), "{l}");
+        }
     }
 }

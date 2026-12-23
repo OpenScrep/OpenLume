@@ -12,6 +12,8 @@ pub struct Tela {
     pub id: Option<DisplayId>,
     pub x: f32,
     pub y: f32,
+    /// Canto do monitor em pixels reais; com `pixels`, identifica o monitor.
+    pub origem: (i32, i32),
     pub largura: f32,
     pub altura: f32,
     /// Tamanho em pixels reais, usado para limitar a decodificação.
@@ -43,17 +45,70 @@ pub fn listar(window: &Window, cx: &App) -> Vec<Tela> {
         .map(|tela| {
             let area = tela.bounds();
             let (largura, altura) = (f32::from(area.size.width), f32::from(area.size.height));
+            let x = f32::from(area.origin.x);
+            let y = f32::from(area.origin.y);
+            let (origem, pixels) = fisico(tela.id()).unwrap_or((
+                ((x * escala).round() as i32, (y * escala).round() as i32),
+                ((largura * escala) as u32, (altura * escala) as u32),
+            ));
             Tela {
                 id: Some(tela.id()),
-                x: f32::from(area.origin.x),
-                y: f32::from(area.origin.y),
+                x,
+                y,
+                origem,
                 largura,
                 altura,
-                pixels: ((largura * escala) as u32, (altura * escala) as u32),
+                pixels,
                 da_janela: Some(tela.id()) == atual,
             }
         })
         .collect()
+}
+
+/// Canto e tamanho em pixels reais de um retângulo (esquerda, topo, direita,
+/// base) do Windows.
+#[cfg(any(windows, test))]
+fn do_retangulo([esquerda, topo, direita, base]: [i32; 4]) -> ((i32, i32), (u32, u32)) {
+    (
+        (esquerda, topo),
+        (
+            (direita - esquerda).unsigned_abs(),
+            (base - topo).unsigned_abs(),
+        ),
+    )
+}
+
+/// No Windows cada monitor tem a própria escala, e as medidas do GPUI vêm
+/// divididas por ela: os pixels reais são perguntados ao sistema.
+#[cfg(windows)]
+fn fisico(id: DisplayId) -> Option<((i32, i32), (u32, u32))> {
+    /// `MONITORINFO`.
+    #[repr(C)]
+    struct Info {
+        tamanho: u32,
+        monitor: [i32; 4],
+        trabalho: [i32; 4],
+        marcas: u32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetMonitorInfoW(monitor: isize, info: *mut Info) -> i32;
+    }
+    let mut info = Info {
+        tamanho: std::mem::size_of::<Info>() as u32,
+        monitor: [0; 4],
+        trabalho: [0; 4],
+        marcas: 0,
+    };
+    // O identificador do GPUI no Windows é o próprio HMONITOR.
+    let monitor = u64::from(id) as isize;
+    // SAFETY: `info` tem o formato e o tamanho que a função espera.
+    (unsafe { GetMonitorInfoW(monitor, &mut info) } != 0).then(|| do_retangulo(info.monitor))
+}
+
+#[cfg(not(windows))]
+fn fisico(_: DisplayId) -> Option<((i32, i32), (u32, u32))> {
+    None
 }
 
 /// Leva a janela recém-aberta para o monitor (necessário no X11).
@@ -131,6 +186,7 @@ mod x11 {
                         id: None,
                         x: f32::from(m.x) / escala,
                         y: f32::from(m.y) / escala,
+                        origem: (i32::from(m.x), i32::from(m.y)),
                         largura: f32::from(m.width) / escala,
                         altura: f32::from(m.height) / escala,
                         pixels: (u32::from(m.width), u32::from(m.height)),
@@ -195,5 +251,24 @@ mod x11 {
             // Ida e volta: garante que o servidor recebeu antes da tela cheia.
             let _ = conexao.get_input_focus().map(|r| r.reply());
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn projetor_ao_lado_de_notebook_a_150_por_cento() {
+        // Notebook 2880x1800 a 150% e, à direita, projetor 1080p a 100%.
+        assert_eq!(do_retangulo([0, 0, 2880, 1800]), ((0, 0), (2880, 1800)));
+        assert_eq!(
+            do_retangulo([2880, 0, 4800, 1080]),
+            ((2880, 0), (1920, 1080))
+        );
+        assert_eq!(
+            do_retangulo([-1920, -100, 0, 980]),
+            ((-1920, -100), (1920, 1080))
+        );
     }
 }

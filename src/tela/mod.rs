@@ -577,6 +577,7 @@ impl Principal {
             imagem: Some(imagem),
             numero: self.numero,
             opacidade: self.opacidade(),
+            composicao: true,
         };
         let com_saida = self.distribuir(cx);
         if !com_saida || self.numero >= self.monitor.numero + passo {

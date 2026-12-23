@@ -19,7 +19,7 @@ use super::{
     Aba, Arrasto, BRACO, Campo, Editor, Item, Menu, Modo, Opcao, Pergunta, alcas, forma_de, opcao,
     rotulo_do_monitor,
 };
-use crate::motor::avancada::{Avancada, FormaPronta, Modificador, Slice};
+use crate::motor::avancada::{Avancada, FormaPronta, Modificador, Slice, area_da_composicao};
 use crate::motor::geometria::{Ponto, caixa_girada, dentro, ponto};
 
 /// Botão liga/desliga de uma slice: rótulo, estado e o que troca.
@@ -114,7 +114,9 @@ fn opcoes_de_dispositivo(e: &Editor, s: usize, cx: &Context<Editor>) -> Vec<Opca
                 if principal { " (main)" } else { "" }
             );
             opcao(rotulo, atual == Some(monitor), move |e, _, cx| {
-                e.alterar(cx, |c| c.escolher_monitor(s, Some(monitor)))
+                e.alterar(cx, |c| c.escolher_monitor(s, Some(monitor)));
+                e.principal
+                    .update(cx, |p, cx| p.ligar_saida_em(monitor, cx));
             })
         })
         .collect();
@@ -174,6 +176,7 @@ struct Traco {
 
 struct Desenho {
     fundo: Bounds<Pixels>,
+    area_da_imagem: Bounds<Pixels>,
     imagem: Option<Arc<RenderImage>>,
     tracos: Vec<Traco>,
     /// Alças e pontos: posição e se está escolhido.
@@ -219,7 +222,7 @@ fn pintar(area: Bounds<Pixels>, desenho: Desenho, window: &mut Window, cx: &mut 
         // A imagem cabe no palco na proporção dela, como na saída.
         let medida = imagem.size(0);
         let (l, a) = (medida.width.0 as f32, medida.height.0 as f32);
-        let palco = desenho.fundo;
+        let palco = desenho.area_da_imagem;
         let escala = (f32::from(palco.size.width) / l).min(f32::from(palco.size.height) / a);
         let (l, a) = (px(l * escala), px(a * escala));
         let canto = point(
@@ -272,9 +275,18 @@ impl Editor {
             size(px((l * escala) as f32), px((a * escala) as f32)),
         );
         let principal = self.principal.read(cx);
-        let imagem = match self.aba {
-            Aba::Entrada => principal.quadro.imagem.clone(),
+        let (imagem, enquadrar) = match self.aba {
+            Aba::Entrada => (principal.quadro.imagem.clone(), false),
             Aba::Saida => principal.previa_da(self.screen),
+        };
+        let area_da_imagem = if enquadrar {
+            let caixa = area_da_composicao(l, a).caixa();
+            Bounds::new(
+                na_janela(ponto(caixa.x, caixa.y)),
+                size(px((caixa.l * escala) as f32), px((caixa.a * escala) as f32)),
+            )
+        } else {
+            fundo
         };
         let mut tracos = Vec::new();
         // De trás para a frente, com a seleção por cima.
@@ -368,6 +380,7 @@ impl Editor {
         }
         Desenho {
             fundo,
+            area_da_imagem,
             imagem,
             tracos,
             alcas: quadrados,
@@ -668,9 +681,12 @@ impl Editor {
                 let Some(screen) = config.screens.get(s) else {
                     return painel;
                 };
-                let dispositivo = screen
-                    .monitor
-                    .map_or("Virtual".to_string(), |m| rotulo_do_monitor(&m));
+                let dispositivo = screen.monitor.map_or("Virtual".to_string(), |m| {
+                    let presentes = self.principal.read(cx).dispositivos();
+                    let falta = !presentes.iter().any(|d| d.0 == m);
+                    let marca = if falta { " (missing)" } else { "" };
+                    format!("{}{marca}", rotulo_do_monitor(&m))
+                });
                 painel =
                     painel
                         .child(titulo(screen.nome.clone()))
@@ -795,7 +811,15 @@ impl Editor {
     }
 
     fn barra(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let teste = self.principal.read(cx).mapa.teste;
+        let principal = self.principal.read(cx);
+        let teste = principal.mapa.teste;
+        let ligada = principal.mapa.ligada() || principal.mapa.abrindo();
+        let religar = principal.pode_religar();
+        let rotulo = match (ligada, religar) {
+            (true, _) => "Turn Outputs Off (Ctrl+Shift+D)",
+            (false, true) => "Turn Outputs On",
+            (false, false) => "Outputs Off",
+        };
         let preset = format!("Preset: {} ▾", self.preset.as_deref().unwrap_or("(none)"));
         let aba = |rotulo: &'static str, qual: Aba, atual: Aba, cx: &mut Context<Self>| {
             marcavel(rotulo, rotulo, qual == atual)
@@ -868,11 +892,17 @@ impl Editor {
                         },
                     )))
                     .child(
-                        botao("desligar", "Turn Outputs Off (Ctrl+Shift+D)").on_click(cx.listener(
-                            |e, _, _, cx| {
-                                e.principal.update(cx, |p, cx| p.fechar_saida(cx));
-                            },
-                        )),
+                        botao("desligar", rotulo)
+                            .when(!ligada && !religar, |d| d.text_color(rgb(BORDA)))
+                            .on_click(cx.listener(move |e, _, _, cx| {
+                                e.principal.update(cx, |p, cx| {
+                                    if ligada {
+                                        p.fechar_saida(cx);
+                                    } else if religar {
+                                        p.abrir_saida(None, cx);
+                                    }
+                                });
+                            })),
                     ),
             )
             .child(segunda)

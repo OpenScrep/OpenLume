@@ -103,6 +103,8 @@ enum Arrasto {
     Mover {
         base: Arc<Avancada>,
         inicio: Ponto,
+        /// Shift sobre um item marcado: só alterna se soltar sem arrastar.
+        alternar: Option<Item>,
     },
     Redimensionar {
         base: Arc<Avancada>,
@@ -116,6 +118,7 @@ enum Arrasto {
     Pontos {
         base: Arc<Avancada>,
         inicio: Ponto,
+        alternar: Option<usize>,
     },
     Laco {
         inicio: Ponto,
@@ -731,20 +734,27 @@ impl Editor {
                     self.ponto_da_mascara(item, perto, p, alcance, cx);
                     return;
                 }
+                // Na beira de fora da máscara, o primeiro clique do duplo não
+                // pode selecionar o que está atrás.
+                if let Item::Mascara(..) = item
+                    && perto.is_none()
+                    && !somar
+                    && aresta_proxima(&pontos, p).is_some_and(|(_, d, _)| d <= alcance)
+                {
+                    cx.notify();
+                    return;
+                }
                 if let Some(i) = perto {
-                    if somar {
-                        match self.pontos.iter().position(|&q| q == i) {
-                            Some(k) => {
-                                self.pontos.remove(k);
-                            }
-                            None => self.pontos.push(i),
-                        }
-                    } else if !self.pontos.contains(&i) {
+                    let marcado = self.pontos.contains(&i);
+                    if somar && !marcado {
+                        self.pontos.push(i);
+                    } else if !marcado {
                         self.pontos = vec![i];
                     }
                     self.arrasto = Some(Arrasto::Pontos {
                         base: config,
                         inicio: p,
+                        alternar: (somar && marcado).then_some(i),
                     });
                     cx.notify();
                     return;
@@ -776,6 +786,20 @@ impl Editor {
         let tocado = self.visiveis(&config).into_iter().find(|&item| {
             forma_de(&config, item, self.aba).is_some_and(|(pontos, _)| dentro(&pontos, p))
         });
+        // Shift sobre a seleção: arrastar move tudo; só o clique alterna.
+        if somar
+            && self.selecao.iter().any(|&item| {
+                forma_de(&config, item, self.aba).is_some_and(|(pontos, _)| dentro(&pontos, p))
+            })
+        {
+            self.arrasto = Some(Arrasto::Mover {
+                base: config,
+                inicio: p,
+                alternar: tocado,
+            });
+            cx.notify();
+            return;
+        }
         // O item já selecionado tem a vez, mesmo coberto por outro.
         let tocado = self
             .selecao
@@ -790,10 +814,10 @@ impl Editor {
         match tocado {
             Some(item) => {
                 self.selecionar(item, somar, cx);
-                if self.selecao.contains(&item) && !somar {
+                if self.selecao.contains(&item) {
                     let mut base = config;
                     // Alt arrasta uma cópia.
-                    if teclas.alt {
+                    if teclas.alt && !somar {
                         let mut nova = (*base).clone();
                         let copias = duplicar(&mut nova, &self.selecao);
                         if !copias.is_empty() {
@@ -804,7 +828,11 @@ impl Editor {
                             self.selecao = copias;
                         }
                     }
-                    self.arrasto = Some(Arrasto::Mover { base, inicio: p });
+                    self.arrasto = Some(Arrasto::Mover {
+                        base,
+                        inicio: p,
+                        alternar: None,
+                    });
                 }
             }
             None => {
@@ -849,7 +877,14 @@ impl Editor {
                 *fim = p;
                 cx.notify();
             }
-            Some(Arrasto::Mover { base, inicio }) => {
+            Some(Arrasto::Mover {
+                base,
+                inicio,
+                alternar,
+            }) => {
+                if p.menos(*inicio).x.hypot(p.menos(*inicio).y) * escala >= 2. {
+                    *alternar = None;
+                }
                 let (base, inicio) = (base.clone(), *inicio);
                 let mut d = p.menos(inicio);
                 // Um clique sem arrastar não move nem encaixa.
@@ -936,7 +971,14 @@ impl Editor {
                 definir_forma(&mut nova, item, aba, &pontos, novo);
                 self.usar(Arc::new(nova), cx);
             }
-            Some(Arrasto::Pontos { base, inicio }) => {
+            Some(Arrasto::Pontos {
+                base,
+                inicio,
+                alternar,
+            }) => {
+                if p.menos(*inicio).x.hypot(p.menos(*inicio).y) * escala >= 2. {
+                    *alternar = None;
+                }
                 let (base, inicio) = (base.clone(), *inicio);
                 let Some(item) = self.unico() else { return };
                 let Some((mut pontos, giro)) = forma_de(&base, item, aba) else {
@@ -973,12 +1015,22 @@ impl Editor {
 
     fn soltar(&mut self, cx: &mut Context<Self>) {
         match self.arrasto.take() {
-            Some(
-                Arrasto::Mover { base, .. }
-                | Arrasto::Redimensionar { base, .. }
-                | Arrasto::Girar { base, .. }
-                | Arrasto::Pontos { base, .. },
-            ) => self.registrar(base, cx),
+            Some(Arrasto::Mover { base, alternar, .. }) => {
+                self.registrar(base, cx);
+                if let Some(item) = alternar {
+                    self.selecionar(item, true, cx);
+                }
+            }
+            Some(Arrasto::Pontos { base, alternar, .. }) => {
+                self.registrar(base, cx);
+                if let Some(i) = alternar {
+                    self.pontos.retain(|&q| q != i);
+                    cx.notify();
+                }
+            }
+            Some(Arrasto::Redimensionar { base, .. } | Arrasto::Girar { base, .. }) => {
+                self.registrar(base, cx)
+            }
             Some(Arrasto::Laco { inicio, fim, somar }) => {
                 let config = self.config(cx);
                 let area = Caixa::de(&[inicio, fim]);

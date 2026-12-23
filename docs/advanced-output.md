@@ -6,7 +6,7 @@ A implementação é própria e foi feita a partir das páginas públicas de aju
 
 ## Uso rápido
 
-1. **Output > Advanced**. Sem configuração anterior há uma screen com uma slice de área inteira.
+1. **Output > Advanced**. Sem configuração anterior há uma screen com uma slice de área inteira. Em tela que não é 16:9, a slice nova ocupa a área 16:9 centralizada (a imagem não deforma; **Whole Area** estica até as bordas).
 2. Em **Device** (ou botão direito na screen), escolha o monitor. Cada monitor aceita uma screen; a anterior volta para **Virtual**.
 3. Na aba **Input Selection**, escolha que pedaço do vídeo cada slice mostra.
 4. Na aba **Output Transformation**, use **Transform** (mover, redimensionar, girar) ou **Edit Points** (os 4 cantos, em perspectiva).
@@ -48,7 +48,8 @@ No Linux, muitos ambientes usam **Alt+arrastar** para mover a janela; nesse caso
 - Presets: `Documentos/OpenLume/presets/screensetup/<nome>.xml` (formato próprio; não lê arquivos do Resolume).
 - Última configuração: `advanced.xml`, na pasta de configuração do OpenLume (`%APPDATA%\openlume` no Windows, `~/.config/openlume` no Linux).
 - Arquivo inválido: aparece um aviso e entra a configuração padrão; uma cópia fica em `advanced.xml.invalid`.
-- Monitor ausente: aparece um aviso e a screen vira **Virtual**.
+- Monitor ausente: aparece um aviso e a saída dessa screen fica suspensa. A escolha continua salva e a saída volta quando o monitor reaparece na mesma posição e resolução.
+- Depois de **Ctrl+Shift+D** (ou Esc, ou o botão), nada religa sozinho: use **Turn Outputs On**, o botão de saída, o menu Output ou escolha um **Device**.
 
 ## O que ficou de fora
 
@@ -66,7 +67,7 @@ No Linux, muitos ambientes usam **Alt+arrastar** para mover a janela; nesse caso
 
 ## Desempenho
 
-O mapeamento roda na CPU, fora da thread da interface, com uma tabela que só é refeita quando a configuração muda. A composição é de 1920×1080 e a amostragem é pelo pixel mais próximo (bordas inclinadas ficam serrilhadas). Com a configuração neutra (uma slice de área inteira, sem cor nem máscara), o quadro original vai direto para a saída, sem cópia.
+O mapeamento roda na CPU, fora da thread da interface, com uma tabela que só é refeita quando a configuração muda. A composição é de 1920×1080 e a amostragem é pelo pixel mais próximo (bordas inclinadas ficam serrilhadas). Com a configuração neutra (uma slice no enquadramento padrão, sem cor nem máscara), o quadro original vai direto para a saída, sem cópia.
 
 Medido numa máquina de 4 núcleos, sem placa de vídeo e com outros processos rodando (carga de 7 a 9), em tela virtual, com vídeo sintético. Os números variam muito entre rodadas: a diferença de cerca de 8% entre as médias é bem menor que a variação, então não dá para afirmar igualdade exata nem perda. Vale repetir numa máquina ociosa.
 
