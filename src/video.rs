@@ -12,8 +12,13 @@ use std::thread;
 /// Quadros decodificados que podem esperar na fila.
 const FILA: usize = 3;
 
-const SEM_FFMPEG: &str = "O ffmpeg não foi encontrado. Coloque ffmpeg e ffprobe na pasta do \
-                          OpenLume ou instale-os e deixe no PATH.";
+const SEM_FFMPEG: &str = if cfg!(windows) {
+    "O ffmpeg não foi encontrado. No Prompt de Comando, rode: \
+     winget install --id Gyan.FFmpeg -e e abra o OpenLume de novo."
+} else {
+    "O ffmpeg não foi encontrado. Instale-o (Debian/Ubuntu: sudo apt install ffmpeg) \
+     e abra o OpenLume de novo."
+};
 
 /// O que o `ffprobe` informa sobre o vídeo.
 #[derive(Debug, Clone, PartialEq)]

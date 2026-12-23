@@ -106,6 +106,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      video: ${{ steps.video.outcome }}
     env:
       VERSION: ${{ needs.decidir.outputs.version }}
     steps:
@@ -126,14 +128,16 @@ jobs:
             build-essential clang pkg-config \
             libfontconfig-dev libwayland-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
-            libssl-dev libzstd-dev libasound2-dev libvulkan1
+            libssl-dev libzstd-dev libasound2-dev libvulkan1 \
+            mesa-vulkan-drivers xvfb xauth
 
       - name: Aplicar versão
         run: bash scripts/set-version.sh "$VERSION"
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          cache-on-failure: true
+          # Só salva cache de build completo: um parcial ficaria preso na mesma chave.
+          cache-on-failure: false
 
       - name: Build
         run: cargo build --release --locked
@@ -146,6 +150,27 @@ jobs:
           cp target/release/openlume README.md "dist/$name/"
           strip "dist/$name/openlume"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
+
+      # Testa o pacote extraído. Não bloqueia: se falhar, as notas dizem "não testado".
+      - name: Teste de reprodução de vídeo
+        id: video
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          # ffmpeg só para o teste: fica fora do pacote e não vira anexo.
+          bash scripts/fetch-ffmpeg.sh linux "$RUNNER_TEMP/ffmpeg"
+          PATH="$RUNNER_TEMP/ffmpeg:$PATH"
+          mkdir teste
+          tar -xzf dist/*.tar.gz -C teste
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            bash scripts/test-video.sh "teste/openlume-$VERSION-linux-x86_64" medir-linux.log
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.video.outcome == 'success'
+        with:
+          name: medir-linux
+          path: medir-linux.log
+          retention-days: 1
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -164,6 +189,7 @@ jobs:
       contents: read
     outputs:
       teste: ${{ steps.teste.outcome }}
+      video: ${{ steps.video.outcome }}
     env:
       VERSION: ${{ needs.decidir.outputs.version }}
     steps:
@@ -183,7 +209,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          cache-on-failure: true
+          # Só salva cache de build completo: um parcial ficaria preso na mesma chave.
+          cache-on-failure: false
 
       - name: Build
         run: cargo build --release --locked
@@ -202,6 +229,26 @@ jobs:
           mkdir -p "dist/$name"
           cp target/release/openlume.exe README.md "dist/$name/"
           cd dist && 7z a -tzip "$name.zip" "$name"
+
+      - name: Teste de reprodução de vídeo
+        id: video
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          # ffmpeg só para o teste: fica fora do pacote e não vira anexo.
+          dir=$(cygpath -u "$RUNNER_TEMP")/ffmpeg
+          bash scripts/fetch-ffmpeg.sh windows "$dir"
+          PATH="$dir:$PATH"
+          7z x dist/*.zip -oteste >/dev/null
+          bash scripts/test-video.sh "teste/openlume-$VERSION-windows-x86_64" medir-windows.log
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.video.outcome == 'success'
+        with:
+          name: medir-windows
+          path: medir-windows.log
+          retention-days: 1
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -226,6 +273,8 @@ jobs:
       DATE: ${{ needs.decidir.outputs.date }}
       SHA: ${{ needs.decidir.outputs.sha }}
       TESTE_WINDOWS: ${{ needs.windows.outputs.teste }}
+      VIDEO_LINUX: ${{ needs.linux.outputs.video }}
+      VIDEO_WINDOWS: ${{ needs.windows.outputs.video }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -244,13 +293,21 @@ jobs:
           cp textos/anuncio.md "assets/openlume-$VERSION-anuncio-rascunho.md"
 
           cp textos/release-notes.md notas.md
-          {
-            printf '\n## Plataformas\n\n'
-            echo "- Linux x86_64: compilado nesta release."
-            if [ "$TESTE_WINDOWS" = success ]; then
-              echo "- Windows x86_64: teste rápido automático (abre a janela e fecha) passou."
+          video() { # sistema, resultado, log
+            if [ "$2" = success ]; then
+              printf -- '- %s: reprodução testada automaticamente (vídeo sintético 720p, ffmpeg 8.1 da automação, máquina virtual sem segunda tela): passou.\n\n```\n' "$1"
+              tail -n 20 "$3"
+              printf '```\n'
             else
-              echo "- Windows x86_64: compilado, **execução não testada**."
+              echo "- $1: compilado, reprodução de vídeo **não testada** (o teste automático não concluiu)."
+            fi
+          }
+          {
+            printf '\n## O que foi testado nesta versão\n\n'
+            video "Linux x86_64" "$VIDEO_LINUX" in/medir-linux/medir-linux.log
+            video "Windows x86_64" "$VIDEO_WINDOWS" in/medir-windows/medir-windows.log
+            if [ "$TESTE_WINDOWS" = success ]; then
+              echo "- Windows x86_64: a janela abriu e fechou no teste automático."
             fi
           } >> notas.md
 

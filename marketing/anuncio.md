@@ -1,14 +1,14 @@
 # Modelos de anúncio
 
 ## Curto
-OpenLume {{version}} ({{date}}): projeto em fase inicial, ainda sem funções de VJ. Veja as notas da release no repositório.
+OpenLume {{version}} ({{date}}): versão de teste, em fase inicial, com reprodução de vídeo (requer ffmpeg instalado). Veja as notas da release no repositório.
 
 ## Longo
-**Título:** OpenLume {{version}}: o que mudou
+**Título:** OpenLume {{version}}: reprodução de vídeo
 
-O OpenLume é um projeto que planeja ser um software de vídeo ao vivo (VJ). Ele está no começo: hoje é um app base com um botão que conta cliques, sem funções de VJ. O nome é provisório.
+O OpenLume é um projeto que planeja ser um software de vídeo ao vivo (VJ). Ele está no começo: esta versão de teste reproduz um arquivo de vídeo, e ainda faltam as funções de VJ. É preciso instalar o ffmpeg à parte. O nome é provisório.
 
 **Nesta versão ({{date}}):**
 {{changes}}
 
-Os detalhes estão nas notas da release no repositório.
+O que foi testado em cada sistema e como instalar estão nas notas da release no repositório.
