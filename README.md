@@ -2,22 +2,29 @@
 
 O projeto está em fase inicial.
 
-Hoje o aplicativo toca um vídeo em repetição, com pré-visualização na janela principal e saída em tela cheia numa segunda tela. Ainda não há áudio, mistura, efeitos nem mapeamento. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
+Hoje o aplicativo tem a primeira entrega da interface: grade de clipes (3 camadas por 8 colunas), monitores, opacidade, play/pause/loop, navegador de arquivos, apagão e saída em tela cheia numa segunda tela. Toca um vídeo por vez. Ainda não há áudio, mistura, efeitos nem mapeamento; o que não funciona aparece em cinza. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
 
 Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GPUI Kit](https://github.com/longbridge/gpui-kit) (versão fixada em 1.1.0).
 
 ## Como usar
 
 1. Instale o ffmpeg (veja abaixo). O pacote da release não o inclui.
-2. Abra o vídeo com o botão **Abrir vídeo**, arrastando o arquivo para a janela ou na linha de comando: `openlume video.mp4`.
-3. Clique em **Saída na segunda tela**. A imagem vai para a tela onde a janela principal não está, em tela cheia, com a proporção mantida e fundo preto.
-4. Para encerrar a saída, aperte **Esc** ou clique em **Encerrar saída (Esc)**.
+2. Arraste um vídeo para um quadrado da grade e clique na miniatura para tocar. Clicar no nome só seleciona. O botão **Abrir vídeo**, soltar o arquivo fora da grade ou `openlume video.mp4` carregam e já tocam.
+3. Clique em **Saída na segunda tela**. A imagem vai para a tela onde a janela principal não está, em tela cheia, com a proporção mantida e fundo preto. Com uma tela só, o botão é **Saída em janela**.
 
-Com uma tela só, o botão é **Saída em janela**. Na janela de saída, a tecla **F** liga e desliga a tela cheia.
+| Tecla | Ação |
+| --- | --- |
+| Espaço | liga e desliga o apagão |
+| Esc | fecha menu ou ajuda; senão, encerra a saída |
+| F (na janela de saída) | liga e desliga a tela cheia |
+| Ctrl+Shift+D | desliga a saída |
+| Delete | limpa o clipe selecionado |
 
-O vídeo sempre toca em repetição. Não há pausa nem áudio. Se um arquivo não puder ser aberto, o vídeo atual continua tocando e o erro aparece na janela.
+Disparar um clipe em outra camada substitui o que está no ar. Cada clipe toca em repetição até o **Loop** ser desligado. Não há áudio. Se um arquivo não puder ser aberto, o que está no ar continua e o erro aparece na janela. O idioma (português ou inglês), a largura dos painéis e a divisão da grade ficam salvos; a grade de clipes não.
 
-A linha abaixo da pré-visualização mostra os quadros por segundo (fps) do arquivo, os exibidos no último segundo e os quadros perdidos. Com a saída aberta, os números se referem a ela, e a pré-visualização cai para cerca de 15 fps.
+O código separa o motor (`src/motor/`: vídeo, reprodução, grade e telas) da interface (`src/tela/`). Ícones, fontes e logo: [assets/LICENCAS.md](assets/LICENCAS.md).
+
+A barra de status, no rodapé, mostra os quadros por segundo (fps) do arquivo, os exibidos no último segundo e os quadros perdidos. Com a saída aberta, os números se referem a ela, e o monitor da janela principal cai para cerca de 10 fps.
 
 ### ffmpeg
 

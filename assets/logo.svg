@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="OpenLume (logo provisório)">
+  <rect width="64" height="64" rx="12" fill="#100F14"/>
+  <path d="M16 30a16 16 0 0 1 32 0z" fill="#FFB02E"/>
+  <rect x="12" y="35" width="40" height="5" rx="2.5" fill="#FFB02E"/>
+  <rect x="18" y="44" width="28" height="5" rx="2.5" fill="#A78BFA"/>
+  <rect x="24" y="53" width="16" height="4" rx="2" fill="#4CC9F0"/>
+</svg>

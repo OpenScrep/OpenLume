@@ -64,6 +64,15 @@ pub fn mover_para(window: &Window, tela: &Tela) {
     let _ = (window, tela);
 }
 
+/// Esconde o ponteiro sobre a janela de saída. Só no Linux com X11: o GPUI não
+/// oferece ponteiro invisível nos outros sistemas.
+pub fn esconder_ponteiro(window: &Window) {
+    #[cfg(target_os = "linux")]
+    x11::esconder_ponteiro(window);
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
+}
+
 #[cfg(target_os = "linux")]
 mod x11 {
     use super::Tela;
@@ -71,7 +80,9 @@ mod x11 {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use x11rb::connection::Connection as _;
     use x11rb::protocol::randr::ConnectionExt as _;
-    use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _};
+    use x11rb::protocol::xproto::{
+        ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, Rectangle,
+    };
 
     pub fn identificador(window: &Window) -> Option<u32> {
         match HasWindowHandle::window_handle(window).ok()?.as_raw() {
@@ -128,6 +139,44 @@ mod x11 {
                 })
                 .collect(),
         )
+    }
+
+    pub fn esconder_ponteiro(window: &Window) {
+        let Some(janela) = identificador(window) else {
+            return;
+        };
+        let Ok((conexao, _)) = x11rb::connect(None) else {
+            return;
+        };
+        let criar = || -> Option<()> {
+            let pixmap = conexao.generate_id().ok()?;
+            conexao.create_pixmap(1, pixmap, janela, 1, 1).ok()?;
+            let gc = conexao.generate_id().ok()?;
+            conexao
+                .create_gc(gc, pixmap, &CreateGCAux::new().foreground(0))
+                .ok()?;
+            let area = Rectangle {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            };
+            conexao.poly_fill_rectangle(pixmap, gc, &[area]).ok()?;
+            let cursor = conexao.generate_id().ok()?;
+            conexao
+                .create_cursor(cursor, pixmap, pixmap, 0, 0, 0, 0, 0, 0, 0, 0)
+                .ok()?;
+            let atributos = ChangeWindowAttributesAux::new().cursor(cursor);
+            conexao.change_window_attributes(janela, &atributos).ok()?;
+            // A janela mantém o cursor mesmo depois de liberado.
+            conexao.free_cursor(cursor).ok()?;
+            conexao.free_gc(gc).ok()?;
+            conexao.free_pixmap(pixmap).ok()?;
+            conexao.flush().ok()?;
+            conexao.get_input_focus().ok()?.reply().ok()?;
+            Some(())
+        };
+        let _ = criar();
     }
 
     pub fn mover(window: &Window, tela: &Tela) {
