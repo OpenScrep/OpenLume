@@ -16,6 +16,10 @@ on:
         description: Só mostrar versão e mudanças, sem compilar nem publicar
         type: boolean
         default: true
+      tag:
+        description: "Tag existente para (re)gerar os binários, ex.: v0.1.0 (vazio = próxima versão)"
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -49,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -64,12 +68,23 @@ jobs:
 
       - name: Calcular versão
         id: v
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
           mkdir -p meta
-          bash scripts/next-release.sh meta/changes.md > meta/result
+          if [ -n "$TAG" ]; then
+            [[ $TAG =~ ^v0\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag inválida: $TAG"; exit 1; }
+            git-cliff --current --strip all --body '{% for commit in commits %}- {{ commit.message | split(pat="\n") | first }}
+          {% endfor %}' | sed '/^# Changelog$/d; /^[[:space:]]*$/d' > meta/changes.md
+            printf 'release=true\nversion=%s\ndate=%s\n' "${TAG#v}" "$(date -u +%F)" > meta/result
+          else
+            bash scripts/next-release.sh meta/changes.md > meta/result
+          fi
           cat meta/result >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if grep -qx 'release=true' meta/result; then
+          if [ -n "$TAG" ]; then
+            git-cliff --current -o meta/CHANGELOG.md
+          elif grep -qx 'release=true' meta/result; then
             git-cliff --tag "v$(sed -n 's/^version=//p' meta/result)" -o meta/CHANGELOG.md
           fi
           { echo '```'; cat meta/result; echo '```'; cat meta/changes.md; } >> "$GITHUB_STEP_SUMMARY"
