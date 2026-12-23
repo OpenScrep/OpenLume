@@ -10,6 +10,8 @@ use gpui_kit::{
 };
 
 const TITULO: &str = "OpenLume";
+/// Versão do pacote, definida pela release.
+const VERSAO: &str = env!("CARGO_PKG_VERSION");
 
 /// Tela inicial do aplicativo.
 struct TelaInicial {
@@ -38,6 +40,11 @@ impl Render for TelaInicial {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--version") {
+        println!("{TITULO} {VERSAO}");
+        return;
+    }
+
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {

@@ -46,6 +46,14 @@ A primeira compilação baixa e compila muitas bibliotecas e demora vários minu
 
 No GitHub Actions, o Linux é verificado em cada push na `main` e em pull requests (mudanças só em arquivos `.md` não disparam). Windows e macOS são compilados apenas manualmente, em Actions > CI > Run workflow, para poupar minutos.
 
+## Release
+
+Depois do CI verde na `main`, o workflow `Release` publica uma prerelease se houver commit `feat`, `fix`, `perf` ou incompatível (`!`) desde a última tag. A versão começa em 0.1.0 e é calculada pelo [git-cliff](https://git-cliff.org) (`cliff.toml`). Ela é gravada no binário só durante a release; o `Cargo.toml` do repositório não muda.
+
+Para só conferir a próxima versão: Actions > Release > Run workflow, com "apenas_calcular" marcado.
+
+Para desfazer uma release de teste: `gh release delete vX.Y.Z --cleanup-tag`.
+
 ## Conferir antes de enviar mudanças
 
 ```bash
