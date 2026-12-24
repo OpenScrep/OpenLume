@@ -15,6 +15,9 @@ use crate::motor::reproducao::{Contador, Passo, Reproducao};
 use crate::motor::video;
 
 const POUCO: Duration = Duration::from_millis(2);
+/// Quanto o monitor pode ficar atrás da saída. Maior que o passo dele com vídeo
+/// correndo, para só valer quando o quadro seguinte não vem (camadas pausadas).
+const ESPERA_MONITOR: Duration = Duration::from_millis(150);
 
 /// O clipe no ar numa camada, ou o que está sendo preparado para entrar.
 pub(super) struct Ativo {
@@ -51,6 +54,12 @@ fn anotar_tempo(tempos: &mut Vec<f64>, ms: f64, relatando: bool) {
     if relatando {
         tempos.push(ms);
     }
+}
+
+/// O monitor ficou para trás e já passou da hora de alcançar a saída.
+fn monitor_atrasado(monitor: &Quadro, quadro: &Quadro, parado: Duration) -> bool {
+    (monitor.numero != quadro.numero || monitor.opacidade != quadro.opacidade)
+        && parado >= ESPERA_MONITOR
 }
 
 fn registrar() -> bool {
@@ -323,9 +332,23 @@ impl Principal {
     pub(super) fn publicar(&mut self, cx: &mut Context<Self>) {
         self.ajustar_quadro();
         self.distribuir(cx);
-        self.monitor = self.quadro.clone();
-        cx.notify();
+        self.atualizar_monitor(cx);
         self.soltar_imagens_antigas(cx);
+    }
+
+    fn atualizar_monitor(&mut self, cx: &mut Context<Self>) {
+        self.monitor = self.quadro.clone();
+        self.monitor_em = Instant::now();
+        cx.notify();
+    }
+
+    /// `mostrar` pula quadros no monitor contando que venham outros. Quando não
+    /// vêm, o último pulado entra por aqui.
+    pub(super) fn alcancar_monitor(&mut self, cx: &mut Context<Self>) {
+        if monitor_atrasado(&self.monitor, &self.quadro, self.monitor_em.elapsed()) {
+            self.atualizar_monitor(cx);
+            self.soltar_imagens_antigas(cx);
+        }
     }
 
     /// Sem isto o atlas do GPUI guardaria um quadro novo a cada atualização.
@@ -358,8 +381,7 @@ impl Principal {
         self.quadro.opacidade = self.opacidade_final();
         let com_saida = self.distribuir(cx);
         if !com_saida || self.numero >= self.monitor.numero + passo {
-            self.monitor = self.quadro.clone();
-            cx.notify();
+            self.atualizar_monitor(cx);
         }
         self.soltar_imagens_antigas(cx);
     }
@@ -595,7 +617,27 @@ impl Principal {
 
 #[cfg(test)]
 mod testes {
-    use super::anotar_tempo;
+    use std::time::Duration;
+
+    use super::{ESPERA_MONITOR, anotar_tempo, monitor_atrasado};
+    use crate::tela::saida::Quadro;
+
+    #[test]
+    fn monitor_sempre_alcanca_o_ultimo_quadro() {
+        let quadro = |numero, opacidade| Quadro {
+            numero,
+            opacidade,
+            ..Quadro::default()
+        };
+        let saida = quadro(8, 1.);
+        // Um quadro atrás (tudo pausado): entra depois da espera, não antes.
+        assert!(!monitor_atrasado(&quadro(7, 1.), &saida, Duration::ZERO));
+        assert!(monitor_atrasado(&quadro(7, 1.), &saida, ESPERA_MONITOR));
+        // Só a opacidade mudou.
+        assert!(monitor_atrasado(&quadro(8, 0.5), &saida, ESPERA_MONITOR));
+        // Em dia: nada a redesenhar.
+        assert!(!monitor_atrasado(&saida, &saida, ESPERA_MONITOR * 10));
+    }
 
     #[test]
     fn tempos_so_sao_guardados_com_relatorio() {

@@ -88,6 +88,8 @@ pub struct Principal {
     /// Último quadro da saída e o que o monitor de saída mostra.
     quadro: Quadro,
     monitor: Quadro,
+    /// Quando o monitor mudou pela última vez.
+    monitor_em: Instant,
     mapa: saidas::Saidas,
     /// Imagens de vídeo que podem estar no atlas do GPUI.
     imagens: Vec<Arc<RenderImage>>,
@@ -200,6 +202,7 @@ impl Principal {
             apagao: false,
             quadro: Quadro::default(),
             monitor: Quadro::default(),
+            monitor_em: Instant::now(),
             mapa: saidas::Saidas::novo(),
             imagens: Vec::new(),
             telas: Vec::new(),
@@ -654,6 +657,7 @@ impl Principal {
         self.receber_mistura(cx);
         self.receber_mapa(cx);
         let mut espera = self.tocar_relogio(cx);
+        self.alcancar_monitor(cx);
         if let Some(previa) = self.avancar_previa(cx) {
             espera = espera.min(previa);
         }
