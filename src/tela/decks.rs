@@ -28,9 +28,19 @@ impl Principal {
     /// O deck à vista é outro: a seleção era de uma célula do anterior.
     fn deck_mudou(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.selecionado = None;
+        // Um deck novo pode nascer fora da largura da barra.
+        self.mostrar_aba_do_deck();
         self.completar_deck(window, cx);
         self.sincronizar_fader_camada(window, cx);
         cx.notify();
+    }
+
+    /// Rola a barra até a aba do deck à vista (uma aba por deck, na ordem).
+    pub(super) fn mostrar_aba_do_deck(&self) {
+        let atual = self.decks.atual().id;
+        if let Some(aba) = self.decks.lista().iter().position(|d| d.id == atual) {
+            self.rolagem_decks.scroll_to_item(aba);
+        }
     }
 
     pub(super) fn novo_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -166,6 +176,10 @@ impl Principal {
             }
         }
         self.cargas.retain(|&(d, _), _| d != id);
+        // O aviso de vídeos ausentes não cita mais os deste deck.
+        if deck.grade.ocupadas().any(|(_, c)| c.indisponivel) && self.avisando_indisponiveis() {
+            self.avisar_indisponiveis(cx);
+        }
         self.soltar_deck(deck, cx);
         if era_o_atual {
             self.deck_mudou(window, cx);
@@ -235,7 +249,7 @@ impl Principal {
     fn levar_o_que_toca(&mut self, deck: u64, de: Celula, para: Celula) {
         let entrando = self.proximo.iter_mut().flatten().map(|(a, _)| a);
         for ativo in self.no_ar.iter_mut().flatten().chain(entrando) {
-            if ativo.deck != deck {
+            if ativo.solto || ativo.deck != deck {
                 continue;
             }
             let novo = if ativo.celula == de {
@@ -248,7 +262,7 @@ impl Principal {
             if novo.0 == ativo.celula.0 {
                 ativo.celula = novo;
             } else {
-                ativo.deck = 0;
+                ativo.solto = true;
             }
         }
     }

@@ -21,10 +21,12 @@ const ESPERA_MONITOR: Duration = Duration::from_millis(150);
 
 /// O clipe no ar numa camada, ou o que está sendo preparado para entrar.
 pub(super) struct Ativo {
-    /// Deck e célula do clipe na grade. Deck 0: o clipe foi levado para outra
-    /// camada ou o deck foi removido, e nenhuma célula o representa.
+    /// Deck e célula do clipe na grade.
     pub deck: u64,
     pub celula: Celula,
+    /// O clipe foi levado para outra camada e continua tocando nesta: ainda é
+    /// do deck, mas nenhuma célula o representa.
+    pub solto: bool,
     pub reproducao: Reproducao,
     /// Último quadro decodificado.
     pub quadro: Option<Arc<RenderImage>>,
@@ -86,7 +88,7 @@ impl Principal {
 
     /// O clipe no ar é o desta célula do deck à vista.
     pub(super) fn da_celula(&self, ativo: &Ativo, celula: Celula) -> bool {
-        ativo.deck == self.decks.atual().id && ativo.celula == celula
+        !ativo.solto && ativo.deck == self.decks.atual().id && ativo.celula == celula
     }
 
     /// O clipe está no ar ou entrando.
@@ -220,6 +222,7 @@ impl Principal {
                     Ativo {
                         deck,
                         celula,
+                        solto: false,
                         reproducao,
                         quadro: None,
                     },
