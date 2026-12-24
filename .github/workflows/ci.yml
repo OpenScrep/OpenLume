@@ -122,7 +122,14 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: pwsh
-        run: ./.github/smoke-advanced.ps1 -Exe "$PWD\target\debug\openlume.exe" -Cliques '492,38;505,163'
+        run: |
+          # ffmpeg só para o teste (mesmo script da release).
+          $dir = "$env:RUNNER_TEMP\ffmpeg"
+          & "C:\Program Files\Git\bin\bash.exe" scripts/fetch-ffmpeg.sh windows ($dir -replace '\\','/')
+          if ($LASTEXITCODE) { throw 'falha ao baixar o ffmpeg' }
+          $env:PATH = "$dir;$env:PATH"
+          ffmpeg -hide_banner -v error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 15 -c:v libopenh264 -pix_fmt yuv420p teste.mp4
+          ./.github/smoke-advanced.ps1 -Exe "$PWD\target\debug\openlume.exe"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Windows'

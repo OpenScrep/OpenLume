@@ -38,36 +38,49 @@ function Captura($nome) {
     Write-Host "$nome (tela $($b.Width)x$($b.Height)); janelas do processo: $t"
 }
 
-$p = Start-Process -FilePath $Exe -PassThru -WindowStyle Normal -RedirectStandardError "$Out\stderr.txt"
-try {
+function Abrir([string[]]$argumentos, $nome) {
+    $o = @{ FilePath = $Exe; PassThru = $true; RedirectStandardError = "$Out\stderr-$nome.txt" }
+    if ($argumentos) { $o.ArgumentList = $argumentos }
+    $script:p = Start-Process @o
     $limite = (Get-Date).AddSeconds(60)
     do {
         Start-Sleep -Seconds 1; $p.Refresh()
         if ($p.HasExited) { throw "o processo saiu sozinho (código $($p.ExitCode))" }
-    } until (([W]::Titulos([uint32]$p.Id) -contains 'OpenLume') -or (Get-Date) -gt $limite)
+    } until (([W]::Titulos([uint32]$p.Id) -like 'OpenLume*') -or (Get-Date) -gt $limite)
     Start-Sleep -Seconds 8; $p.Refresh()
     [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
     Start-Sleep -Seconds 2
-    Captura '1-principal'
-    $n = 1
-    foreach ($c in ($Cliques -split ';' | Where-Object { $_ })) {
-        $x, $y = $c -split ',' | ForEach-Object { [int]$_ }
-        [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 500
-        [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
-        [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Seconds 4
-        $n++; Captura "$n-clique-$x-$y"
-        $p.Refresh(); if ($p.HasExited) { throw "o processo caiu depois do clique (código $($p.ExitCode))" }
-    }
-    if ([W]::Titulos([uint32]$p.Id) -contains 'Advanced Output') {
-        Write-Host 'ADVANCED_OUTPUT=aberto'
-        $r = New-Object W+RECT
-        [W]::DwmGetWindowAttribute([W]::FindWindow($null, 'Advanced Output'), 9, [ref]$r, 16) | Out-Null
-        $w = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-        $cabe = $r.L -ge $w.Left -and $r.T -ge $w.Top -and $r.R -le $w.Right -and $r.B -le $w.Bottom
-        Write-Host "JANELA=($($r.L),$($r.T))-($($r.R),$($r.B)) AREA_UTIL=($($w.Left),$($w.Top))-($($w.Right),$($w.Bottom)) CABE=$cabe"
-    }
-    else { Write-Host 'ADVANCED_OUTPUT=nao_aberto' }
+    Captura $nome
+}
+function Teclas($k, $nome) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Seconds 4; if ($nome) { Captura $nome } }
+function Clique($x, $y, $nome) {
+    [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 500
+    [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
+    [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Seconds 4
+    Captura $nome
+}
+function Fechar {
+    $p.CloseMainWindow() | Out-Null
+    if (-not $p.WaitForExit(15000)) { Captura 'nao-fechou'; throw 'o processo não encerrou' }
+    Write-Host "FECHOU=ok codigo=$($p.ExitCode)"
+}
+
+$video = (Resolve-Path 'teste.mp4').Path
+$comp = Join-Path (Resolve-Path $Out) 'prova.olcomp'
+$p = $null
+try {
+    Abrir @($video) '1-com-video'
+    Teclas '^s' '2-dialogo-salvar'
+    Teclas "$comp{ENTER}" '3-salvo'
+    if (-not (Test-Path $comp)) { throw 'a composição não foi salva' }
+    Write-Host 'SALVOU=ok'; Get-Content $comp | ForEach-Object { Write-Host "OLCOMP| $_" }
+    Fechar
+    Abrir @() '4-reaberto'
+    if ([W]::Titulos([uint32]$p.Id) -like 'OpenLume - prova*') { Write-Host 'REABRIU=ok' } else { Write-Host 'REABRIU=nao' }
+    Clique 492 38 '5-menu-output'
+    Clique 505 163 '6-advanced'
+    if ([W]::Titulos([uint32]$p.Id) -contains 'Advanced Output') { Write-Host 'ADVANCED_OUTPUT=aberto' } else { Write-Host 'ADVANCED_OUTPUT=nao_aberto' }
 }
 finally {
-    if (-not $p.HasExited) { $p.Kill() }
+    if ($p -and -not $p.HasExited) { $p.Kill() }
 }
