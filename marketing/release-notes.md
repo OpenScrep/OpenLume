@@ -59,11 +59,25 @@ No Linux, muitos ambientes usam Alt+arrastar para mover a janela; para duplicar,
 
 Se algo falhar, diga o sistema, o tamanho das telas e o que você fez antes.
 
+### 7. Como testar a composição e o Preview Monitor
+1. Coloque dois vídeos na grade, mude a opacidade de uma camada e pressione **Ctrl+S**. Escolha o nome do arquivo `.olcomp`.
+2. Feche e abra o programa: grade e ajustes devem voltar.
+3. Mude algo: o título da janela ganha `*`. Ao fechar, o programa deve perguntar se você quer salvar.
+4. **Ctrl+N** começa uma composição nova e **Ctrl+O** reabre a salva. Os dois também estão no menu **Composition**, com **Save As** (Ctrl+Shift+S), que pede confirmação antes de substituir um arquivo que já existe.
+5. Feche, renomeie um dos vídeos no disco e abra de novo: o clipe aparece como **indisponível**. Devolva o nome e clique na miniatura para tentar outra vez.
+6. Clique no **nome** de um clipe: a imagem deve se mover no **Preview Monitor** sem ir ao ar.
+
+**Ficou de fora:** a composição guarda o caminho dos vídeos, não os arquivos (leve os vídeos junto); o preset do Advanced Output é salvo à parte; o Preview Monitor é reduzido (até 320x180, 15 quadros por segundo); a aba **Compositions** e os **Decks** ainda não funcionam; não há como religar um vídeo movido para outra pasta; a prévia não para com a janela minimizada.
+
+**Limitações conhecidas:** **Esc** e **Enter** podem não responder às perguntas de confirmação (use o mouse); **Ctrl+S**, **Ctrl+N** e **Ctrl+O** não funcionam com o foco na janela de saída.
+
+**Atenção:** **Ctrl+N** ou abrir outra composição tira do ar o vídeo que está tocando. O programa pede confirmação antes.
+
 ### Formatos e limites
 - Testes de vídeo com material sintético, em máquinas virtuais sem placa de vídeo.
 - A fluidez pode ficar abaixo da do arquivo, principalmente sem placa de vídeo. Nos testes sem placa, esta interface ficou mais pesada que a versão anterior.
 - **Disparo do clipe:** pode levar mais que os 0,2 s planejados (cerca de 0,3 s nos testes sem placa de vídeo). Esta versão ainda não atende essa meta.
 - Em tela 1366×768 com escala de 150%, é preciso rolar a grade para ver a camada 1.
 - Não há áudio.
-- Windows: testes automáticos, abertura do programa e da janela Advanced Output conferidos em máquina virtual (1024x768). **Não testado:** uso completo no Windows (inclusive mapeamento com vídeo), segunda tela, projetor real, GPU (placa de vídeo) e Wayland.
+- Windows: testes automáticos, abertura do programa e da janela Advanced Output, salvar uma composição, fechar e reabrir, Preview Monitor em movimento e as confirmações de substituir arquivo e de **New** com clipe no ar, conferidos em máquina virtual (1024x768). **Não testado no Windows:** uso completo (inclusive mapeamento com vídeo), a janela de abrir arquivo (**Ctrl+O**), vídeo indisponível e arrastar um `.olcomp`. **Não testado:** segunda tela, projetor real, GPU (placa de vídeo) e Wayland.
 - No Linux, o botão **Abrir vídeo** usa o `xdg-desktop-portal`, presente nos ambientes de trabalho comuns. Sem ele, arraste o arquivo ou use a linha de comando.
