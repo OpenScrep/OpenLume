@@ -174,12 +174,33 @@ try {
     Abrir @($comp) '21-reaberta'
     Clique 325 365 '22-reaberta-refrao'
     Salvo 'reaberta'
-    # Remover o deck que está no ar: tem de sair da saída.
+    # Clipe no ar levado para outra camada: remover o deck tem de tirá-lo do ar também.
     Clique 265 365 '23-deck1'
     Clique 297 66 '24-coluna1'; Andando 'antes-de-remover-no-ar'
+    Arrasta 265 342 538 222 $false '24b-levado-para-layer2'
+    Andando 'apos-levar'; Ritmo 'levado'
     Menu 4 '25-pergunta-no-ar'
     Botao 'Remover' '26-removido-no-ar'
     Rajada 100 420 'controle-saida-vazia'
+    # Muitos decks: a barra tem de rolar até o deck novo.
+    foreach ($n in 1..16) { Menu 1 "27-novo-$n" }
+    Captura '28-muitos-decks'
+    $p.Kill(); $p.WaitForExit()
+    # Aviso de vídeos ausentes em dois decks: remover um deck tira o nome do aviso.
+    $falta = Join-Path (Resolve-Path $Out) 'ausentes.olcomp'
+    $pasta = (Resolve-Path $Out).Path
+    @('<?xml version="1.0" encoding="UTF-8"?>', '<OpenLumeComposition version="1" opacity="1">',
+      '  <Deck name="Deck 1"/>', '  <Deck name="Deck 2"/>', '  <Deck name="Deck 3"/>',
+      "  <Clip deck=`"1`" layer=`"1`" column=`"1`" name=`"falta-um`" path=`"$pasta\nao-existe-1.mp4`" loop=`"true`"/>",
+      "  <Clip deck=`"2`" layer=`"1`" column=`"1`" name=`"falta-dois`" path=`"$pasta\nao-existe-2.mp4`" loop=`"true`"/>",
+      '</OpenLumeComposition>') | Set-Content $falta
+    Abrir @($falta) '31-ausentes'
+    Clique 318 365 '32-ausentes-deck2'
+    Menu 4 '33-pergunta'
+    Botao 'Remover' '34-removido-deck2'
+    Clique 265 365 '35-deck1'
+    Menu 4 '36-pergunta'
+    Botao 'Remover' '37-removido-deck1'
     Write-Host 'FIM=ok'
 }
 finally {
