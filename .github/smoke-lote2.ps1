@@ -68,31 +68,52 @@ function Fechar {
 $comp = Join-Path (Resolve-Path $Out) 'camadas.olcomp'
 # Formato da 0.5.0 (sem blend nem solo), para conferir a compatibilidade.
 $extra = @(@(1,'v3'), @(2,'v1')) | ForEach-Object { "  <Clip layer=`"$($_[0])`" column=`"2`" name=`"c2-$($_[1])`" path=`"$((Resolve-Path "$($_[1]).mp4").Path)`" loop=`"true`"/>" }
+$extra += "  <Clip layer=`"3`" column=`"4`" name=`"c4-v1`" path=`"$((Resolve-Path "v1.mp4").Path)`" loop=`"true`"/>"
 $clipes = 1..3 | ForEach-Object { "  <Clip layer=`"$_`" column=`"1`" name=`"v$_`" path=`"$((Resolve-Path "v$_.mp4").Path)`" loop=`"true`"/>" }
 @('<?xml version="1.0" encoding="UTF-8"?>', '<OpenLumeComposition version="1" opacity="1">',
   '  <Layer index="1" opacity="1" hidden="false"/>', '  <Layer index="2" opacity="0.5" hidden="false"/>',
   '  <Layer index="3" opacity="0.5" hidden="false"/>') + $clipes + $extra + '</OpenLumeComposition>' | Set-Content $comp
 $env:OPENLUME_LOG = '1'
+function Rajada($x, $y, $nome) {
+    # Clica e amostra o Output Monitor sem parar por 3 s; conta quadros pretos.
+    $img = New-Object System.Drawing.Bitmap 246, 52
+    $g = [System.Drawing.Graphics]::FromImage($img)
+    [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300
+    [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    $t = [Diagnostics.Stopwatch]::StartNew(); $total = 0; $pretos = 0; $primeiro = -1; $ultimo = -1; $mudancas = 0; $antes = ''
+    while ($t.ElapsedMilliseconds -lt 3000) {
+        $g.CopyFromScreen(5, 463, 0, 0, $img.Size)
+        $max = 0; $sinal = ''
+        for ($i = 4; $i -lt 246; $i += 8) { for ($j = 4; $j -lt 52; $j += 8) { $c = $img.GetPixel($i, $j); $m = [Math]::Max($c.R, [Math]::Max($c.G, $c.B)); if ($m -gt $max) { $max = $m } } }
+        $total++
+        if ($max -lt 40) { $pretos++; if ($primeiro -lt 0) { $primeiro = $t.ElapsedMilliseconds }; $ultimo = $t.ElapsedMilliseconds }
+    }
+    $g.Dispose(); $img.Dispose()
+    Write-Host "RAJADA| $nome amostras=$total pretas=$pretos de_ms=$primeiro ate_ms=$ultimo"
+    Start-Sleep -Seconds 1
+}
 function Ritmo($passo) { Start-Sleep -Seconds 3; $l = Get-Content "$Out\stderr-1-aberta.txt" | Select-String 'ritmo' | Select-Object -Last 1; Write-Host "LOG| $passo (total de linhas ritmo: $((Get-Content "$Out\stderr-1-aberta.txt" | Select-String 'ritmo').Count)) $l" }
 $p = $null
 try {
     Abrir @($comp) '1-aberta'
     Clique 297 66 '2-coluna1'; Ritmo 'coluna1'
-    Clique 201 220 '3-menu-layer2'
-    Teclas '{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}' '4-layer2-ignora'
-    Clique 418 66 '5-coluna2-vazio-na-layer3'; Ritmo 'coluna2'
-    Clique 538 66 '6-coluna3-toda-vazia'; Ritmo 'coluna3'
-    Clique 297 66 '7-coluna1-volta'; Ritmo 'coluna1b'
-    Clique 201 124 '8-menu-layer3'
-    Teclas '{DOWN}{DOWN}{ENTER}' '9-layer3-alpha'
-    Clique 201 124 '10-menu-layer3'
-    Teclas '{DOWN}{DOWN}{DOWN}{ENTER}' '11-layer3-screen'
-    Teclas '^s' '12-salva'
-    Get-Content $comp | ForEach-Object { Write-Host "OLCOMP| $_" }
-    Fechar
-    Abrir @() '13-reaberta'
-    Clique 297 66 '14-coluna1'
-    Clique 418 66 '15-coluna2'
+    Clique 418 66 '3-coluna2-layer3-vazia'; Ritmo 'coluna2'
+    # Controle do detector: coluna toda vazia TEM de dar preto.
+    Clique 297 66 '4-coluna1'
+    Rajada 538 66 'controle-coluna3-vazia'
+    Captura '5-coluna3'; Ritmo 'coluna3'
+    # Coluna com clipe só na Layer 3: não pode haver quadro preto na troca.
+    foreach ($n in 1..6) {
+        Clique 297 66 "6-coluna1-rep$n"
+        Rajada 658 66 "troca-coluna4-rep$n"
+    }
+    Captura '7-coluna4'; Ritmo 'coluna4'
+    # Com Ignore Column Trigger na Layer 2
+    Clique 297 66 '8-coluna1'
+    Clique 201 220 '9-menu-layer2'
+    Teclas '{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}' '10-layer2-ignora'
+    Rajada 658 66 'troca-com-ignore'
+    Captura '11-coluna4-com-ignore'; Ritmo 'ignore'
     Fechar
 }
 finally {
