@@ -91,6 +91,34 @@ fn comando(nome: &str) -> Command {
     comando
 }
 
+#[cfg(windows)]
+fn baixar_prioridade_ao_criar(comando: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+    comando.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+}
+
+#[cfg(not(windows))]
+fn baixar_prioridade_ao_criar(_: &mut Command) {}
+
+/// No Linux, logo após criar, antes de o ffmpeg abrir as próprias threads.
+#[cfg(target_os = "linux")]
+fn baixar_prioridade(processo: &Child) {
+    unsafe extern "C" {
+        fn getpriority(qual: i32, quem: u32) -> i32;
+        fn setpriority(qual: i32, quem: u32, valor: i32) -> i32;
+    }
+    // PRIO_PROCESS = 0; quem = 0 é o próprio programa. A prévia fica abaixo
+    // dele mesmo que já rode com prioridade baixa. Se falhar, segue normal.
+    unsafe {
+        setpriority(0, processo.id(), getpriority(0, 0) + 9);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn baixar_prioridade(_: &Child) {}
+
 /// Prefixo `file:`: o ffmpeg não interpreta o nome como opção nem como endereço.
 fn entrada(caminho: &Path) -> OsString {
     let mut texto = OsString::from("file:");
@@ -219,8 +247,16 @@ impl Decodificador {
         caminho: &Path,
         info: &Info,
         (largura, altura): (u32, u32),
+        leve: bool,
     ) -> Result<Self, Erro> {
-        let mut processo = comando("ffmpeg")
+        let mut ffmpeg = comando("ffmpeg");
+        if leve {
+            // A prévia usa um núcleo só e cede a vez ao vídeo que está no ar.
+            ffmpeg.args(["-threads", "1", "-skip_loop_filter", "all"]);
+            ffmpeg.args(["-filter_threads", "1"]);
+            baixar_prioridade_ao_criar(&mut ffmpeg);
+        }
+        let mut processo = ffmpeg
             .args(["-nostdin", "-v", "error", "-stream_loop", "-1"])
             .args(["-protocol_whitelist", "file", "-i"])
             .arg(entrada(caminho))
@@ -234,6 +270,9 @@ impl Decodificador {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(erro_ao_iniciar)?;
+        if leve {
+            baixar_prioridade(&processo);
+        }
 
         let mut saida = processo.stdout.take().expect("stdout com pipe");
         let erros = processo.stderr.take().expect("stderr com pipe");

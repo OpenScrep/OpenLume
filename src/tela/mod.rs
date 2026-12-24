@@ -3,6 +3,8 @@
 mod areas;
 pub mod avancado;
 mod menu;
+mod previa;
+mod projeto;
 pub mod saida;
 mod saidas;
 pub mod tema;
@@ -21,9 +23,12 @@ use gpui_kit::{
 
 use crate::config::Config;
 use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, Grade, listar_pasta};
+use crate::motor::projeto::{Projeto, e_composicao};
 use crate::motor::reproducao::{Passo, Reproducao};
 use crate::motor::telas;
 use crate::motor::video::{self, Erro, Info};
+use previa::Previa;
+use projeto::Depois;
 use saida::Quadro;
 
 /// Tempo máximo para o primeiro quadro aparecer no modo de medição.
@@ -34,9 +39,19 @@ const MINIATURA: (u32, u32) = (480, 270);
 pub struct Clipe {
     caminho: PathBuf,
     nome: String,
-    info: Info,
+    /// `None` enquanto é examinado, ou se o arquivo não abriu.
+    info: Option<Info>,
     miniatura: Option<Arc<RenderImage>>,
     repetir: bool,
+    /// Arquivo ausente ou inválido. O clipe fica na grade.
+    indisponivel: bool,
+}
+
+/// Arquivo escolhido no painel Files.
+struct ArquivoNaPrevia {
+    caminho: PathBuf,
+    info: Option<Info>,
+    miniatura: Option<Arc<RenderImage>>,
 }
 
 /// O clipe no ar, ou o que está sendo preparado para entrar.
@@ -79,7 +94,14 @@ pub struct Principal {
     pasta: PathBuf,
     itens: Vec<(PathBuf, bool)>,
     /// Arquivo escolhido no painel Files, mostrado na prévia.
-    previa_arquivo: Option<(PathBuf, Option<Arc<RenderImage>>)>,
+    previa_arquivo: Option<ArquivoNaPrevia>,
+    previa: Previa,
+    /// Arquivo da composição aberta, o texto do que está salvo e o título.
+    arquivo: Option<PathBuf>,
+    salvo: String,
+    titulo: String,
+    /// Há uma pergunta ou janela de arquivos da composição aberta.
+    perguntando: bool,
     aba_camada: bool,
     ajuda_aberta: bool,
     /// Texto do painel de ajuda para o controle sob o ponteiro (pt, en).
@@ -172,6 +194,11 @@ impl Principal {
             pasta,
             itens,
             previa_arquivo: None,
+            previa: Previa::default(),
+            arquivo: None,
+            salvo: Projeto::default().xml(),
+            titulo: "OpenLume".into(),
+            perguntando: false,
             aba_camada: false,
             ajuda_aberta: false,
             ajuda: None,
@@ -215,6 +242,22 @@ impl Principal {
     pub fn parar_tudo(&mut self) {
         self.no_ar = None;
         self.proximo = None;
+        self.previa = Previa::default();
+    }
+
+    /// Reabre a composição usada por último, ou abre a pedida.
+    pub fn iniciar_composicao(
+        &mut self,
+        pedida: Option<&std::path::Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.medicao.is_some() {
+            return;
+        }
+        if let Some(caminho) = pedida.map(PathBuf::from).or(self.config.composicao.clone()) {
+            self.abrir_composicao(&caminho, window, cx);
+        }
     }
 
     // --- Clipes ---------------------------------------------------------
@@ -242,6 +285,8 @@ impl Principal {
         let (camada, coluna) = celula;
         self.cargas[camada][coluna] += 1;
         let carga = self.cargas[camada][coluna];
+        // A composição guarda o caminho completo.
+        let caminho = std::path::absolute(&caminho).unwrap_or(caminho);
         // Na medição a miniatura não é gerada, para não pesar na conta.
         let com_miniatura = self.medicao.is_none();
         cx.spawn_in(window, async move |principal, cx| {
@@ -260,9 +305,10 @@ impl Principal {
                 Ok::<_, Erro>(Clipe {
                     caminho,
                     nome,
-                    info,
+                    info: Some(info),
                     miniatura,
                     repetir: true,
+                    indisponivel: false,
                 })
             });
             let resultado = tarefa.await;
@@ -291,6 +337,84 @@ impl Principal {
         .detach();
     }
 
+    /// Examina o vídeo de uma célula vinda de uma composição.
+    fn completar(
+        &mut self,
+        celula: Celula,
+        tocar: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (camada, coluna) = celula;
+        let Some(caminho) = self.grade.ver(celula).map(|c| c.caminho.clone()) else {
+            return;
+        };
+        self.cargas[camada][coluna] += 1;
+        let carga = self.cargas[camada][coluna];
+        cx.spawn_in(window, async move |principal, cx| {
+            let resultado = cx
+                .background_spawn(async move {
+                    let info = video::examinar(&caminho)?;
+                    let tamanho = video::caber(info.largura, info.altura, MINIATURA);
+                    let dados = video::miniatura(&caminho, tamanho)?;
+                    Ok::<_, Erro>((info, imagem(tamanho, dados)))
+                })
+                .await;
+            principal
+                .update_in(cx, |p, window, cx| {
+                    if p.cargas[camada][coluna] != carga {
+                        return;
+                    }
+                    let Some(clipe) = p.grade.ver_mut(celula) else {
+                        return;
+                    };
+                    match resultado {
+                        Ok((info, miniatura)) => {
+                            let voltou = std::mem::take(&mut clipe.indisponivel);
+                            clipe.info = Some(info);
+                            let antiga = std::mem::replace(&mut clipe.miniatura, miniatura);
+                            if let Some(antiga) = antiga {
+                                cx.drop_image(antiga, None);
+                            }
+                            if voltou {
+                                p.aviso = None;
+                            }
+                            if tocar {
+                                p.disparar(celula, window, cx);
+                            }
+                        }
+                        Err(Erro::SemFfmpeg) => p.avisar(Erro::SemFfmpeg, cx),
+                        Err(erro) => {
+                            clipe.indisponivel = true;
+                            if tocar {
+                                p.avisar(erro, cx);
+                            } else {
+                                p.avisar_indisponiveis(cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    fn avisar_indisponiveis(&mut self, cx: &mut Context<Self>) {
+        let nomes: Vec<&str> = (0..CAMADAS)
+            .flat_map(|l| (0..COLUNAS).map(move |c| (l, c)))
+            .filter_map(|c| self.grade.ver(c))
+            .filter(|c| c.indisponivel)
+            .map(|c| c.nome.as_str())
+            .collect();
+        let texto = self.t(
+            "Vídeos ausentes ou inválidos (continuam na grade):",
+            "Missing or invalid videos (kept in the grid):",
+        );
+        self.aviso = Some(format!("{texto} {}", nomes.join(", ")));
+        cx.notify();
+    }
+
     /// Arquivos soltos numa célula ocupam as colunas seguintes da camada.
     fn soltar_na_celula(
         &mut self,
@@ -299,6 +423,10 @@ impl Principal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(composicao) = caminhos.iter().find(|c| e_composicao(c)) {
+            self.pedir(Depois::Abrir(Some(composicao.clone())), window, cx);
+            return;
+        }
         for (caminho, coluna) in caminhos.iter().zip(coluna..COLUNAS) {
             self.carregar(caminho.clone(), (camada, coluna), false, window, cx);
         }
@@ -307,6 +435,10 @@ impl Principal {
 
     /// Abrir, ou soltar fora da grade: carrega e toca, como na 0.2.0.
     pub fn abrir(&mut self, caminho: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if e_composicao(&caminho) {
+            self.pedir(Depois::Abrir(Some(caminho)), window, cx);
+            return;
+        }
         let celula = self.destino_livre();
         self.selecionado = Some(celula);
         self.carregar(caminho, celula, true, window, cx);
@@ -328,9 +460,20 @@ impl Principal {
         let Some(clipe) = self.grade.ver(celula) else {
             return;
         };
-        let tamanho = video::caber(clipe.info.largura, clipe.info.altura, limite);
+        let Some(info) = clipe.info.clone() else {
+            // Ausente ou ainda não examinado: tenta de novo e toca.
+            self.selecionado = Some(celula);
+            self.completar(celula, true, window, cx);
+            return;
+        };
+        let tamanho = video::caber(info.largura, info.altura, limite);
+        // A prévia sai da frente antes do disparo.
+        self.previa.parar(cx);
+        let Some(clipe) = self.grade.ver(celula) else {
+            return;
+        };
         let pedido = Instant::now();
-        match Reproducao::iniciar(&clipe.caminho, clipe.info.clone(), tamanho, clipe.repetir) {
+        match Reproducao::iniciar(&clipe.caminho, info, tamanho, clipe.repetir) {
             Ok(reproducao) => {
                 self.selecionado = Some(celula);
                 self.previa_arquivo = None;
@@ -590,7 +733,10 @@ impl Principal {
     /// Avança o vídeo. Devolve quanto esperar até a próxima chamada.
     pub fn avancar(&mut self, cx: &mut Context<Self>) -> Duration {
         self.receber_mapa(cx);
-        let espera = self.tocar_relogio(cx);
+        let mut espera = self.tocar_relogio(cx);
+        if let Some(previa) = self.avancar_previa(cx) {
+            espera = espera.min(previa);
+        }
         // Com um quadro sendo mapeado, volta logo para buscá-lo.
         if self.mapa.pendente() {
             espera.min(Duration::from_millis(2))
@@ -764,7 +910,17 @@ impl Principal {
 
     /// Mostra um arquivo do painel Files na prévia, sem mexer na saída.
     fn ver_arquivo(&mut self, caminho: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.previa_arquivo = Some((caminho.clone(), None));
+        if e_composicao(&caminho) {
+            return;
+        }
+        let antigo = self.previa_arquivo.replace(ArquivoNaPrevia {
+            caminho: caminho.clone(),
+            info: None,
+            miniatura: None,
+        });
+        if let Some(antiga) = antigo.and_then(|a| a.miniatura) {
+            cx.drop_image(antiga, None);
+        }
         cx.spawn_in(window, async move |principal, cx| {
             let pedido = caminho.clone();
             let resultado = cx
@@ -772,21 +928,21 @@ impl Principal {
                     let info = video::examinar(&pedido)?;
                     let tamanho = video::caber(info.largura, info.altura, MINIATURA);
                     let dados = video::miniatura(&pedido, tamanho)?;
-                    Ok::<_, Erro>(imagem(tamanho, dados))
+                    Ok::<_, Erro>((info, imagem(tamanho, dados)))
                 })
                 .await;
             principal
                 .update(cx, |p, cx| {
-                    if p.previa_arquivo.as_ref().map(|a| &a.0) != Some(&caminho) {
+                    let Some(arquivo) = p.previa_arquivo.as_mut() else {
+                        return;
+                    };
+                    if arquivo.caminho != caminho {
                         return;
                     }
                     match resultado {
-                        Ok(nova) => {
-                            if let Some((_, antiga)) = p.previa_arquivo.replace((caminho, nova))
-                                && let Some(antiga) = antiga
-                            {
-                                cx.drop_image(antiga, None);
-                            }
+                        Ok((info, miniatura)) => {
+                            arquivo.info = Some(info);
+                            arquivo.miniatura = miniatura;
                         }
                         Err(erro) => {
                             p.previa_arquivo = None;
@@ -811,6 +967,25 @@ impl Principal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let modificada = tecla.modifiers.control || tecla.modifiers.platform;
+        let shift = tecla.modifiers.shift;
+        // Durante uma pergunta, só o apagão e o desligar da saída respondem.
+        if self.perguntando && !(tecla.key == "space" || (modificada && shift && tecla.key == "d"))
+        {
+            return false;
+        }
+        if modificada && !na_saida {
+            match tecla.key.as_str() {
+                "n" if !shift => self.pedir(Depois::Nova, window, cx),
+                "o" if !shift => self.pedir(Depois::Abrir(None), window, cx),
+                "s" if !shift => self.salvar(None, window, cx),
+                "s" => self.salvar_como(None, window, cx),
+                _ => {}
+            }
+            if matches!(tecla.key.as_str(), "n" | "o" | "s") {
+                return true;
+            }
+        }
         if self.renomeando.is_some() {
             if tecla.key == "escape" {
                 self.terminar_renome(false, cx);
@@ -818,7 +993,6 @@ impl Principal {
             }
             return false;
         }
-        let modificada = tecla.modifiers.control || tecla.modifiers.platform;
         match tecla.key.as_str() {
             "escape" if self.ajuda_aberta => self.ajuda_aberta = false,
             // Com um menu aberto, o Esc só fecha o menu.

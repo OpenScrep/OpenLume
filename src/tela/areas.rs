@@ -17,6 +17,7 @@ use gpui_kit::{
 };
 
 use super::Principal;
+use super::previa::Fonte;
 use super::tema::*;
 use crate::config::Config;
 use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, pasta_acima};
@@ -385,6 +386,7 @@ impl Principal {
         let clipe = self.grade.ver(celula);
         let cheia = clipe.is_some();
         let miniatura = clipe.and_then(|c| c.miniatura.clone());
+        let indisponivel = clipe.is_some_and(|c| c.indisponivel);
         let nome: SharedString = clipe.map(|c| c.nome.clone()).unwrap_or_default().into();
 
         let disparo = div()
@@ -393,6 +395,14 @@ impl Principal {
             .w_full()
             .bg(rgb(0x000000))
             .child(pintar(miniatura))
+            .when(indisponivel, |d| {
+                d.flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
+                    .text_color(rgb(ERRO))
+                    .child(self.t("⚠ indisponível", "⚠ unavailable").to_string())
+            })
             .when(cheia, |d| {
                 d.cursor_pointer()
                     .on_click(cx.listener(move |p, _, window, cx| p.disparar(celula, window, cx)))
@@ -609,10 +619,11 @@ impl Principal {
         };
 
         // Prévia: o arquivo escolhido no Files ou o clipe selecionado.
-        let (previa, legenda) = match &self.previa_arquivo {
-            Some((caminho, imagem)) => (
-                imagem.clone(),
-                caminho
+        let (parada, legenda) = match &self.previa_arquivo {
+            Some(arquivo) => (
+                arquivo.miniatura.clone(),
+                arquivo
+                    .caminho
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
@@ -625,6 +636,12 @@ impl Principal {
                     (c.miniatura.clone(), c.nome.clone())
                 }),
         };
+        let previa = match self.fonte_da_previa() {
+            Fonte::NoAr => self.monitor.imagem.clone(),
+            Fonte::Arquivo(..) => self.previa.imagem.clone(),
+            Fonte::Parada => None,
+        }
+        .or(parada);
 
         div()
             .id("monitores")
@@ -665,8 +682,8 @@ impl Principal {
             .child(visor(previa, 1.))
             .child(secundario(if legenda.is_empty() {
                 self.t(
-                    "Selecione um clipe para ver aqui (imagem parada).",
-                    "Select a clip to see it here (still picture).",
+                    "Selecione um clipe para ver aqui.",
+                    "Select a clip to see it here.",
                 )
                 .to_string()
             } else {
@@ -789,16 +806,20 @@ impl Principal {
         let repetir = clipe.repetir;
         let nome: SharedString = clipe.nome.clone().into();
         let arquivo: SharedString = clipe.caminho.display().to_string().into();
-        let dados: SharedString = format!(
-            "{}x{}  ·  {:.2} fps  ·  {}",
-            clipe.info.largura,
-            clipe.info.altura,
-            clipe.info.fps,
-            clipe
-                .info
-                .duracao
-                .map_or_else(|| "?".into(), |d| format!("{d:.1} s")),
-        )
+        let dados: SharedString = match &clipe.info {
+            Some(info) => format!(
+                "{}x{}  ·  {:.2} fps  ·  {}",
+                info.largura,
+                info.altura,
+                info.fps,
+                info.duracao
+                    .map_or_else(|| "?".into(), |d| format!("{d:.1} s")),
+            ),
+            None if clipe.indisponivel => self
+                .t("Arquivo ausente ou inválido", "Missing or invalid file")
+                .to_string(),
+            None => self.t("Lendo o arquivo…", "Reading the file…").to_string(),
+        }
         .into();
 
         let play = self
@@ -934,7 +955,10 @@ impl Principal {
                 .into_owned()
                 .into();
             let (item, pasta) = (item.clone(), *pasta);
-            let escolhido = self.previa_arquivo.as_ref().is_some_and(|a| a.0 == item);
+            let escolhido = self
+                .previa_arquivo
+                .as_ref()
+                .is_some_and(|a| a.caminho == item);
             let linha = div()
                 .id(("item", i))
                 .flex()
@@ -1100,8 +1124,10 @@ impl Principal {
                 "ffmpeg must be installed; the OpenLume package does not include it.",
             ),
             (
-                "A grade ainda não é salva: ao fechar o programa, ela volta vazia.",
-                "The grid is not saved yet: it starts empty the next time.",
+                "Composition: Ctrl+N nova, Ctrl+O abre, Ctrl+S salva, Ctrl+Shift+S salva como. A \
+                 última composição salva volta ao abrir o programa.",
+                "Composition: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as. The last \
+                 saved composition comes back when the program opens.",
             ),
         ];
         let fechar = self
@@ -1159,6 +1185,7 @@ fn altura_da_grade(livre: f32, fracao: f32) -> f32 {
 
 impl Render for Principal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.atualizar_titulo(window);
         // Sem saída aberta, o monitor é a janela medida.
         if !self.mapa.ligada()
             && self.monitor.imagem.is_some()

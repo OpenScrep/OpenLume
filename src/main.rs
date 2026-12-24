@@ -21,7 +21,7 @@ const TITULO: &str = "OpenLume";
 /// Versão do pacote, definida pela release.
 const VERSAO: &str = env!("CARGO_PKG_VERSION");
 const AJUDA: &str = "Uso: openlume [arquivo] [--saida] [--medir <segundos>]
-  arquivo     vídeo que começa a tocar ao abrir
+  arquivo     vídeo que começa a tocar ao abrir, ou composição (.olcomp)
   --saida     abre também a saída (tela cheia na segunda tela, ou janela)
   --medir N   toca N segundos, imprime as medidas e sai
   --version   mostra a versão";
@@ -183,10 +183,21 @@ fn main() {
                 });
 
                 janela.update(cx, |_, window, cx| {
+                    let ao_fechar = principal.downgrade();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        ao_fechar
+                            .update(cx, |p, cx| p.pode_fechar(window, cx))
+                            .unwrap_or(true)
+                    });
                     principal.update(cx, |principal, cx| {
                         principal.atualizar_telas(window, cx);
                         principal.iniciar_saidas(cx);
-                        if let Some(arquivo) = arquivo {
+                        let composicao = arquivo
+                            .as_deref()
+                            .filter(|a| motor::projeto::e_composicao(a));
+                        principal.iniciar_composicao(composicao, window, cx);
+                        let video = arquivo.filter(|a| !motor::projeto::e_composicao(a));
+                        if let Some(arquivo) = video {
                             principal.abrir(arquivo, window, cx);
                         }
                         // Relê os monitores de vez em quando (conectar/desconectar).
