@@ -112,5 +112,33 @@ jobs:
         with:
           cache-on-failure: true
 
+      - name: Testes
+        run: cargo test --workspace --locked
+
       - name: Build
         run: cargo build --workspace --locked
+
+      - name: Advanced Output no app (temporário)
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          # ffmpeg só para o teste (mesmo script da release).
+          $dir = "$env:RUNNER_TEMP\ffmpeg"
+          & "C:\Program Files\Git\bin\bash.exe" scripts/fetch-ffmpeg.sh windows ($dir -replace '\\','/')
+          if ($LASTEXITCODE) { throw 'falha ao baixar o ffmpeg' }
+          $env:PATH = "$dir;$env:PATH"
+          $i = 0
+          foreach ($fonte in 'testsrc2', 'smptebars', 'testsrc') {
+            $i++
+            ffmpeg -hide_banner -v error -f lavfi -i "${fonte}=size=1280x720:rate=30" -t 15 -c:v libopenh264 -pix_fmt yuv420p "v$i.mp4"
+          }
+          cargo build --release --locked
+          ./.github/smoke-ao1.ps1 -Exe "$PWD\target\release\openlume.exe"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'Windows'
+        with:
+          name: capturas-windows
+          path: capturas/
+          retention-days: 7
