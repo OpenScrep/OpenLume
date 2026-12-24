@@ -1,5 +1,6 @@
 //! Janelas de saída, mapeamento do Advanced Output e a configuração em uso.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use gpui_kit::{
@@ -15,6 +16,43 @@ use crate::motor::avancada::{Avancada, Monitor};
 use crate::motor::mapa::{Mapeador, Pedido};
 use crate::motor::reproducao::Contador;
 use crate::motor::telas::{self, Tela};
+
+/// Quanto da opacidade vinha de cada imagem distribuída, por número de quadro.
+/// O mapa chega depois: a imagem mapeada precisa sair com a opacidade dela, e
+/// não com a da imagem que já está na vez (a soma das camadas já traz a de cada
+/// uma; o quadro direto, não).
+#[derive(Default)]
+struct Bases(VecDeque<(u64, f32)>);
+
+impl Bases {
+    /// Mais que o bastante para o atraso do mapeamento.
+    const GUARDADAS: usize = 128;
+
+    fn anotar(&mut self, numero: u64, base: f32) {
+        match self.0.back_mut() {
+            Some(ultima) if ultima.0 == numero => ultima.1 = base,
+            _ => {
+                self.0.push_back((numero, base));
+                if self.0.len() > Self::GUARDADAS {
+                    self.0.pop_front();
+                }
+            }
+        }
+    }
+
+    /// Opacidade da imagem mapeada a partir do quadro `numero`. `atual` é a do
+    /// quadro da vez: zero (apagão, camadas escondidas) vale na hora.
+    fn opacidade(&self, numero: u64, atual: f32, composicao: f32) -> f32 {
+        if atual == 0. {
+            return 0.;
+        }
+        self.0
+            .iter()
+            .rev()
+            .find(|b| b.0 == numero)
+            .map_or(atual, |b| b.1 * composicao)
+    }
+}
 
 struct Janela {
     handle: WindowHandle<Saida>,
@@ -40,6 +78,7 @@ pub(super) struct Saidas {
     mapeador: Option<Mapeador>,
     /// Quadros prontos por screen, com o número do quadro de origem.
     prontos: Vec<(usize, Arc<RenderImage>, u64)>,
+    bases: Bases,
     /// (geração, número) do último pedido e da última resposta.
     pedido: (u64, u64, usize),
     respondido: (u64, u64),
@@ -81,6 +120,7 @@ impl Saidas {
             posicionavel: false,
             mapeador: None,
             prontos: Vec::new(),
+            bases: Bases::default(),
             pedido: (0, 0, 0),
             respondido: (0, 0),
             pedidos: 0,
@@ -161,7 +201,13 @@ impl Saidas {
     }
 
     /// Quadro que a screen mostra agora.
-    fn quadro_da_screen(&self, screen: usize, original: &Quadro, apagao: bool) -> Quadro {
+    fn quadro_da_screen(
+        &self,
+        screen: usize,
+        original: &Quadro,
+        apagao: bool,
+        composicao: f32,
+    ) -> Quadro {
         if !self.precisa_mapear(screen) {
             return Quadro {
                 composicao: true,
@@ -177,7 +223,9 @@ impl Saidas {
             opacidade: match self.teste {
                 true if apagao => 0.,
                 true => 1.,
-                false => original.opacidade,
+                false => pronto.map_or(original.opacidade, |p| {
+                    self.bases.opacidade(p.2, original.opacidade, composicao)
+                }),
             },
         }
     }
@@ -398,9 +446,12 @@ impl Principal {
             ..Default::default()
         };
         let screen = self.mapa.screen_de(alvo);
-        let quadro = self
-            .mapa
-            .quadro_da_screen(screen, &self.quadro, self.apagao);
+        let quadro = self.mapa.quadro_da_screen(
+            screen,
+            &self.quadro,
+            self.apagao,
+            self.opacidade_composicao,
+        );
         let contadores = self.contadores();
         let inicial = quadro.clone();
         let aberta = cx.open_window(opcoes, move |window, cx| {
@@ -483,13 +534,19 @@ impl Principal {
     /// Manda o quadro da vez para cada janela e pede o que falta mapear.
     /// Devolve se há alguma saída aberta.
     pub(super) fn distribuir(&mut self, cx: &mut Context<Self>) -> bool {
+        self.mapa
+            .bases
+            .anotar(self.quadro.numero, self.mistura.base);
         self.pedir_mapa();
         let mut com_saida = false;
         for i in 0..self.mapa.janelas.len() {
             let screen = self.mapa.screen_de(self.mapa.janelas[i].alvo);
-            let quadro = self
-                .mapa
-                .quadro_da_screen(screen, &self.quadro, self.apagao);
+            let quadro = self.mapa.quadro_da_screen(
+                screen,
+                &self.quadro,
+                self.apagao,
+                self.opacidade_composicao,
+            );
             // Enquanto o mapa não chega, a janela segura o que já mostrava em
             // vez de piscar preto.
             if quadro.imagem.is_none()
@@ -652,9 +709,12 @@ impl Principal {
     /// Imagem da screen como sai, para o palco do editor, e se ela ainda é o
     /// quadro a enquadrar na composição.
     pub(super) fn previa_da(&self, screen: usize) -> (Option<Arc<RenderImage>>, bool) {
-        let quadro = self
-            .mapa
-            .quadro_da_screen(screen, &self.quadro, self.apagao);
+        let quadro = self.mapa.quadro_da_screen(
+            screen,
+            &self.quadro,
+            self.apagao,
+            self.opacidade_composicao,
+        );
         (quadro.imagem, quadro.composicao)
     }
 
@@ -713,6 +773,7 @@ impl Principal {
 
 #[cfg(test)]
 mod testes {
+    use super::Bases;
     use super::*;
 
     #[test]
@@ -725,5 +786,40 @@ mod testes {
             );
             assert!(area.origin.x >= px(8.) && area.right() <= px(l - 8.), "{l}");
         }
+    }
+
+    #[test]
+    fn mapa_atrasado_sai_com_a_opacidade_da_propria_imagem() {
+        let mut bases = Bases::default();
+        // Uma camada com V em 10%, depois a soma (que já traz o V aplicado).
+        bases.anotar(1, 0.1);
+        bases.anotar(2, 1.);
+        // A soma está na vez, mas o mapa ainda é do quadro direto.
+        assert_eq!(bases.opacidade(1, 1., 1.), 0.1);
+        assert_eq!(bases.opacidade(2, 1., 1.), 1.);
+        // Caminho inverso: voltou ao direto, mapa ainda da soma.
+        bases.anotar(3, 0.1);
+        assert_eq!(bases.opacidade(2, 0.1, 1.), 1.);
+    }
+
+    #[test]
+    fn fader_e_apagao_valem_sobre_o_mapa_atrasado() {
+        let mut bases = Bases::default();
+        bases.anotar(1, 1.);
+        bases.anotar(2, 1.);
+        assert_eq!(bases.opacidade(1, 0.5, 0.5), 0.5);
+        assert_eq!(bases.opacidade(1, 0., 1.), 0.);
+        // V mexido com o mesmo quadro na vez (vídeo pausado).
+        bases.anotar(2, 0.3);
+        assert_eq!(bases.opacidade(2, 0.3, 1.), 0.3);
+    }
+
+    #[test]
+    fn lista_de_bases_nao_cresce_sem_limite() {
+        let mut bases = Bases::default();
+        for numero in 0..10_000 {
+            bases.anotar(numero, 1.);
+        }
+        assert_eq!(bases.0.len(), Bases::GUARDADAS);
     }
 }

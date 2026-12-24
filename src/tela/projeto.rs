@@ -42,6 +42,7 @@ impl Principal {
                 oculta: self.ocultas[i],
                 mescla: self.mesclas[i],
                 solo: self.solo == Some(i),
+                ignora_coluna: self.ignora_coluna[i],
             }),
             clipes,
         }
@@ -471,6 +472,7 @@ impl Principal {
             self.opacidades[camada] = ajuste.opacidade;
             self.ocultas[camada] = ajuste.oculta;
             self.mesclas[camada] = ajuste.mescla;
+            self.ignora_coluna[camada] = ajuste.ignora_coluna;
             self.faders[camada].update(cx, |s, cx| s.set_value(ajuste.opacidade, window, cx));
         }
         self.solo = projeto.camadas.iter().position(|c| c.solo);

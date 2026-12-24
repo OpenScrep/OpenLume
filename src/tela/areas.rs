@@ -237,10 +237,10 @@ impl Principal {
                 self.botao(
                     format!("coluna-{coluna}"),
                     (
-                        "Coluna: toca juntos os clipes desta coluna, cada um na sua camada. \
-                         Camada sem clipe nela continua como está.",
-                        "Column: plays this column's clips together, each on its layer. A layer \
-                         with no clip in it keeps playing.",
+                        "Coluna: toca os clipes dela, cada um na sua camada. Espaço vazio tira a \
+                         camada do ar, salvo com Ignore Column Trigger.",
+                        "Column: plays its clips, each on its layer. An empty slot ejects the \
+                         layer, unless it has Ignore Column Trigger on.",
                     ),
                     cx,
                 )
@@ -289,6 +289,7 @@ impl Principal {
     fn faixa(&mut self, camada: usize, cx: &mut Context<Self>) -> AnyElement {
         let oculta = self.ocultas[camada];
         let no_ar = self.no_ar[camada].is_some();
+        let ignora = self.ignora_coluna[camada];
         let ejetar = self
             .botao(
                 format!("x-{camada}"),
@@ -379,9 +380,11 @@ impl Principal {
                             .text_size(px(12.))
                             .when(no_ar, |d| d.text_color(rgb(AR)))
                             .child(SharedString::from(format!(
-                                "{}Layer {}",
+                                "{}Layer {}{}",
                                 if no_ar { "▶ " } else { "" },
-                                camada + 1
+                                camada + 1,
+                                // Ignore Column Trigger ligado.
+                                if ignora { " ⊘" } else { "" }
                             ))),
                     )
                     .child(modo)
@@ -1094,9 +1097,11 @@ impl Principal {
         let linhas: [(&str, &str); 8] = [
             (
                 "As camadas tocam juntas, somadas de baixo (Layer 1) para cima. Disparar um clipe \
-                 só troca o da camada dele; o título da coluna dispara todos os dela.",
+                 só troca o da camada dele. O título da coluna dispara os dela e limpa a camada com \
+                 espaço vazio; Ignore Column Trigger (em Add ▾) deixa a camada como está (⊘).",
                 "Layers play together, stacked from the bottom (Layer 1) up. Triggering a clip \
-                 only replaces the one on its layer; a column title triggers the whole column.",
+                 only replaces the one on its layer. A column title triggers its clips and clears \
+                 layers with an empty slot; Ignore Column Trigger (in Add ▾) keeps a layer as is (⊘).",
             ),
             (
                 "Arraste um vídeo para uma célula, ou use Abrir vídeo. Clique na miniatura para \

@@ -74,6 +74,8 @@ pub struct Principal {
     mesclas: [Mescla; CAMADAS],
     /// Camada isolada (S).
     solo: Option<usize>,
+    /// Ignore Column Trigger: o disparo de coluna não mexe na camada.
+    ignora_coluna: [bool; CAMADAS],
     mistura: Mistura,
     selecionado: Option<Celula>,
     ocultas: [bool; CAMADAS],
@@ -185,6 +187,7 @@ impl Principal {
             proximo: Default::default(),
             mesclas: Default::default(),
             solo: None,
+            ignora_coluna: [false; CAMADAS],
             mistura: Mistura::default(),
             selecionado: None,
             ocultas: [false; CAMADAS],
@@ -620,6 +623,11 @@ impl Principal {
     fn alternar_solo(&mut self, camada: usize, cx: &mut Context<Self>) {
         self.solo = (self.solo != Some(camada)).then_some(camada);
         self.camadas_mudaram(cx);
+    }
+
+    fn alternar_ignora_coluna(&mut self, camada: usize, cx: &mut Context<Self>) {
+        self.ignora_coluna[camada] = !self.ignora_coluna[camada];
+        cx.notify();
     }
 
     fn mesclar(&mut self, camada: usize, mescla: Mescla, cx: &mut Context<Self>) {

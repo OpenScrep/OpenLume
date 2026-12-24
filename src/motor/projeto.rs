@@ -23,6 +23,8 @@ pub struct Camada {
     pub oculta: bool,
     pub mescla: Mescla,
     pub solo: bool,
+    /// Ignore Column Trigger.
+    pub ignora_coluna: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +44,7 @@ impl Default for Projeto {
                 oculta: false,
                 mescla: Mescla::Add,
                 solo: false,
+                ignora_coluna: false,
             }; CAMADAS],
             clipes: Vec::new(),
         }
@@ -73,12 +76,13 @@ impl Projeto {
         for (i, c) in self.camadas.iter().enumerate() {
             let _ = writeln!(
                 t,
-                "  <Layer index=\"{}\" opacity=\"{}\" hidden=\"{}\" blend=\"{}\" solo=\"{}\"/>",
+                "  <Layer index=\"{}\" opacity=\"{}\" hidden=\"{}\" blend=\"{}\" solo=\"{}\" ignore_column=\"{}\"/>",
                 i + 1,
                 c.opacidade,
                 c.oculta,
                 c.mescla.nome(),
-                c.solo
+                c.solo,
+                c.ignora_coluna
             );
         }
         for ((camada, coluna), c) in &self.clipes {
@@ -127,13 +131,17 @@ impl Projeto {
                     projeto.camadas[indice(&marca, "index", CAMADAS)?] = Camada {
                         opacidade: opacidade(&marca)?,
                         oculta: marca.logico("hidden")?,
-                        // Arquivos da 0.5.0 não têm os dois: valem os padrões.
+                        // Arquivos da 0.5.0 não têm estes três: valem os padrões.
                         mescla: match marca.ler("blend") {
                             Some(nome) => Mescla::de_nome(nome)?,
                             None => Mescla::Add,
                         },
                         solo: match marca.ler("solo") {
                             Some(_) => marca.logico("solo")?,
+                            None => false,
+                        },
+                        ignora_coluna: match marca.ler("ignore_column") {
+                            Some(_) => marca.logico("ignore_column")?,
                             None => false,
                         },
                     };
@@ -178,6 +186,7 @@ mod testes {
             oculta: true,
             mescla: Mescla::Multiply,
             solo: true,
+            ignora_coluna: true,
         };
         p.clipes = vec![
             (
@@ -221,6 +230,7 @@ mod testes {
         let p = Projeto::de_xml(antigo).unwrap();
         assert_eq!(p.camadas[0].mescla, Mescla::Add);
         assert!(p.camadas[0].oculta && !p.camadas[0].solo);
+        assert!(!p.camadas[0].ignora_coluna);
         assert_eq!(p.clipes.len(), 1);
     }
 
