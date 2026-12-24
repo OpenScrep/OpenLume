@@ -102,6 +102,11 @@ pub struct Principal {
     titulo: String,
     /// Há uma pergunta ou janela de arquivos da composição aberta.
     perguntando: bool,
+    /// Há uma pergunta desenhada sobre a janela: o mouse não passa.
+    bloqueada: bool,
+    /// Conta os disparos: um exame que termina depois de outro disparo (ou de
+    /// tirar a camada do ar) não entra na saída.
+    disparos: u64,
     aba_camada: bool,
     ajuda_aberta: bool,
     /// Texto do painel de ajuda para o controle sob o ponteiro (pt, en).
@@ -199,6 +204,8 @@ impl Principal {
             salvo: Projeto::default().xml(),
             titulo: "OpenLume".into(),
             perguntando: false,
+            bloqueada: false,
+            disparos: 0,
             aba_camada: false,
             ajuda_aberta: false,
             ajuda: None,
@@ -289,6 +296,10 @@ impl Principal {
         let caminho = std::path::absolute(&caminho).unwrap_or(caminho);
         // Na medição a miniatura não é gerada, para não pesar na conta.
         let com_miniatura = self.medicao.is_none();
+        if tocar {
+            self.disparos += 1;
+        }
+        let pedido = self.disparos;
         cx.spawn_in(window, async move |principal, cx| {
             let tarefa = cx.background_spawn(async move {
                 let info = video::examinar(&caminho)?;
@@ -323,7 +334,7 @@ impl Principal {
                             p.aviso = None;
                             let antigo = p.grade.trocar(celula, Some(clipe));
                             p.soltar_miniatura(antigo, cx);
-                            if tocar {
+                            if tocar && p.disparos == pedido {
                                 p.disparar(celula, window, cx);
                             }
                         }
@@ -351,6 +362,7 @@ impl Principal {
         };
         self.cargas[camada][coluna] += 1;
         let carga = self.cargas[camada][coluna];
+        let pedido = self.disparos;
         cx.spawn_in(window, async move |principal, cx| {
             let resultado = cx
                 .background_spawn(async move {
@@ -379,7 +391,7 @@ impl Principal {
                             if voltou {
                                 p.aviso = None;
                             }
-                            if tocar {
+                            if tocar && p.disparos == pedido {
                                 p.disparar(celula, window, cx);
                             }
                         }
@@ -457,6 +469,7 @@ impl Principal {
     fn disparar(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
         self.atualizar_telas(window, cx);
         let limite = self.limite();
+        self.disparos += 1;
         let Some(clipe) = self.grade.ver(celula) else {
             return;
         };
@@ -476,7 +489,7 @@ impl Principal {
         match Reproducao::iniciar(&clipe.caminho, info, tamanho, clipe.repetir) {
             Ok(reproducao) => {
                 self.selecionado = Some(celula);
-                self.previa_arquivo = None;
+                self.fechar_previa_arquivo(cx);
                 self.proximo = Some((Ativo { celula, reproducao }, pedido));
                 self.sincronizar_fader_camada(window, cx);
             }
@@ -493,12 +506,20 @@ impl Principal {
 
     fn selecionar(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
         self.selecionado = Some(celula);
-        self.previa_arquivo = None;
+        self.fechar_previa_arquivo(cx);
         self.sincronizar_fader_camada(window, cx);
         cx.notify();
     }
 
+    /// Esquece o arquivo escolhido no Files e libera a miniatura dele.
+    fn fechar_previa_arquivo(&mut self, cx: &mut Context<Self>) {
+        if let Some(imagem) = self.previa_arquivo.take().and_then(|a| a.miniatura) {
+            cx.drop_image(imagem, None);
+        }
+    }
+
     fn ejetar(&mut self, camada: usize, cx: &mut Context<Self>) {
+        self.disparos += 1;
         if self
             .proximo
             .as_ref()
@@ -945,7 +966,7 @@ impl Principal {
                             arquivo.miniatura = miniatura;
                         }
                         Err(erro) => {
-                            p.previa_arquivo = None;
+                            p.fechar_previa_arquivo(cx);
                             p.avisar(erro, cx);
                         }
                     }
