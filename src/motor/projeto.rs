@@ -1,4 +1,4 @@
-//! A composição salva: a grade (caminho, nome e repetição de cada clipe) e os
+//! A composição salva: os decks (caminho, nome e repetição de cada clipe) e os
 //! ajustes das camadas. O preset do Advanced Output é um arquivo à parte.
 
 use std::fmt::Write as _;
@@ -6,9 +6,19 @@ use std::path::PathBuf;
 
 use super::avancada::{Marca, escapar, marcas};
 use super::composicao::{CAMADAS, COLUNAS, Celula};
+use super::deck::{self, nome_padrao};
 use super::mistura::Mescla;
 
 pub const EXTENSAO: &str = "olcomp";
+/// Maior composição que é lida.
+pub const TAMANHO_MAXIMO: usize = 4_000_000;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeckSalvo {
+    pub nome: String,
+    /// Na ordem das camadas e colunas.
+    pub clipes: Vec<(Celula, ClipeSalvo)>,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipeSalvo {
@@ -31,8 +41,17 @@ pub struct Camada {
 pub struct Projeto {
     pub opacidade: f32,
     pub camadas: [Camada; CAMADAS],
-    /// Na ordem das camadas e colunas.
-    pub clipes: Vec<(Celula, ClipeSalvo)>,
+    /// Nunca vazia.
+    pub decks: Vec<DeckSalvo>,
+}
+
+fn decks_padrao() -> Vec<DeckSalvo> {
+    (1..=deck::PADRAO)
+        .map(|n| DeckSalvo {
+            nome: nome_padrao(n),
+            clipes: Vec::new(),
+        })
+        .collect()
 }
 
 impl Default for Projeto {
@@ -46,7 +65,7 @@ impl Default for Projeto {
                 solo: false,
                 ignora_coluna: false,
             }; CAMADAS],
-            clipes: Vec::new(),
+            decks: decks_padrao(),
         }
     }
 }
@@ -60,11 +79,22 @@ pub fn e_composicao(caminho: &std::path::Path) -> bool {
 impl Projeto {
     /// Falso se algum caminho não pode ser escrito sem se corromper.
     pub fn gravavel(&self) -> bool {
-        self.clipes.iter().all(|(_, c)| {
+        self.decks.iter().flat_map(|d| &d.clipes).all(|(_, c)| {
             c.caminho
                 .to_str()
                 .is_some_and(|t| !t.chars().any(char::is_control))
         })
+    }
+
+    /// Os decks de uma composição nova, com clipes só no primeiro: cabem no
+    /// formato da 0.6.0, sem nada sobre decks.
+    fn sem_decks(&self) -> bool {
+        self.decks.len() == deck::PADRAO
+            && self
+                .decks
+                .iter()
+                .zip(1..)
+                .all(|(d, n)| d.nome == nome_padrao(n) && (n == 1 || d.clipes.is_empty()))
     }
 
     pub fn xml(&self) -> String {
@@ -85,16 +115,29 @@ impl Projeto {
                 c.ignora_coluna
             );
         }
-        for ((camada, coluna), c) in &self.clipes {
-            let _ = writeln!(
-                t,
-                "  <Clip layer=\"{}\" column=\"{}\" name=\"{}\" path=\"{}\" loop=\"{}\"/>",
-                camada + 1,
-                coluna + 1,
-                escapar(&c.nome),
-                escapar(&c.caminho.to_string_lossy()),
-                c.repetir
-            );
+        let sem_decks = self.sem_decks();
+        if !sem_decks {
+            for d in &self.decks {
+                let _ = writeln!(t, "  <Deck name=\"{}\"/>", escapar(&d.nome));
+            }
+        }
+        for (numero, d) in (1..).zip(&self.decks) {
+            let deck = if sem_decks {
+                String::new()
+            } else {
+                format!("deck=\"{numero}\" ")
+            };
+            for ((camada, coluna), c) in &d.clipes {
+                let _ = writeln!(
+                    t,
+                    "  <Clip {deck}layer=\"{}\" column=\"{}\" name=\"{}\" path=\"{}\" loop=\"{}\"/>",
+                    camada + 1,
+                    coluna + 1,
+                    escapar(&c.nome),
+                    escapar(&c.caminho.to_string_lossy()),
+                    c.repetir
+                );
+            }
         }
         t.push_str("</OpenLumeComposition>\n");
         t
@@ -102,7 +145,7 @@ impl Projeto {
 
     /// Qualquer coisa fora do esperado recusa o arquivo inteiro.
     pub fn de_xml(texto: &str) -> Option<Self> {
-        if texto.len() > 1_000_000 {
+        if texto.len() > TAMANHO_MAXIMO {
             return None;
         }
         let opacidade = |m: &Marca| {
@@ -117,6 +160,9 @@ impl Projeto {
         };
         let mut projeto = Self::default();
         let (mut raiz, mut fechada) = (false, false);
+        // Sem nenhum `Deck`, o arquivo é da 0.6.0 ou anterior: tudo no Deck 1.
+        let mut declarados: Vec<DeckSalvo> = Vec::new();
+        let mut clipes: Vec<(usize, Celula, ClipeSalvo)> = Vec::new();
         for marca in marcas(texto)? {
             if fechada {
                 return None;
@@ -146,16 +192,27 @@ impl Projeto {
                         },
                     };
                 }
+                ("Deck", false) if raiz && clipes.is_empty() && declarados.len() < deck::MAXIMO => {
+                    declarados.push(DeckSalvo {
+                        nome: marca.ler("name").filter(|n| !n.is_empty())?.to_string(),
+                        clipes: Vec::new(),
+                    });
+                }
                 ("Clip", false) if raiz => {
+                    let deck = match marca.ler("deck") {
+                        Some(_) => indice(&marca, "deck", declarados.len())?,
+                        None => 0,
+                    };
                     let celula = (
                         indice(&marca, "layer", CAMADAS)?,
                         indice(&marca, "column", COLUNAS)?,
                     );
                     let caminho = marca.ler("path").filter(|p| !p.is_empty())?;
-                    if projeto.clipes.iter().any(|(c, _)| *c == celula) {
+                    if clipes.iter().any(|(d, c, _)| (*d, *c) == (deck, celula)) {
                         return None;
                     }
-                    projeto.clipes.push((
+                    clipes.push((
+                        deck,
                         celula,
                         ClipeSalvo {
                             caminho: caminho.into(),
@@ -167,7 +224,13 @@ impl Projeto {
                 _ => return None,
             }
         }
-        projeto.clipes.sort_by_key(|(c, _)| *c);
+        if !declarados.is_empty() {
+            projeto.decks = declarados;
+        }
+        clipes.sort_by_key(|(d, c, _)| (*d, *c));
+        for (deck, celula, clipe) in clipes {
+            projeto.decks[deck].clipes.push((celula, clipe));
+        }
         fechada.then_some(projeto)
     }
 }
@@ -188,7 +251,7 @@ mod testes {
             solo: true,
             ignora_coluna: true,
         };
-        p.clipes = vec![
+        p.decks[0].clipes = vec![
             (
                 (0, 0),
                 ClipeSalvo {
@@ -221,6 +284,31 @@ mod testes {
     }
 
     #[test]
+    fn decks_sao_salvos_e_so_aparecem_quando_preciso() {
+        let simples = exemplo();
+        assert!(!simples.xml().contains("Deck") && !simples.xml().contains("deck="));
+
+        let mut p = exemplo();
+        p.decks[1].nome = "Bis <&> \"fim\"".into();
+        p.decks[1].clipes = p.decks[0].clipes.clone();
+        assert_eq!(Projeto::de_xml(&p.xml()), Some(p.clone()));
+
+        // Um deck só também é gravado.
+        p.decks.truncate(1);
+        assert_eq!(Projeto::de_xml(&p.xml()), Some(p.clone()));
+
+        let bom = p.xml();
+        for ruim in [
+            bom.replace("deck=\"1\"", "deck=\"2\""),
+            bom.replace("<Deck name=\"Deck 1\"/>", ""),
+            bom.replace("<Deck name=\"Deck 1\"/>", "<Deck name=\"\"/>"),
+        ] {
+            assert_ne!(ruim, bom);
+            assert_eq!(Projeto::de_xml(&ruim), None, "{ruim}");
+        }
+    }
+
+    #[test]
     fn abre_arquivo_da_0_5_0() {
         let antigo = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
             <OpenLumeComposition version=\"1\" opacity=\"0.5\">\n\
@@ -231,7 +319,10 @@ mod testes {
         assert_eq!(p.camadas[0].mescla, Mescla::Add);
         assert!(p.camadas[0].oculta && !p.camadas[0].solo);
         assert!(!p.camadas[0].ignora_coluna);
-        assert_eq!(p.clipes.len(), 1);
+        assert_eq!(p.decks.len(), 3);
+        assert_eq!(p.decks[0].nome, "Deck 1");
+        assert_eq!(p.decks[0].clipes.len(), 1);
+        assert!(p.decks[1..].iter().all(|d| d.clipes.is_empty()));
     }
 
     #[test]
@@ -261,7 +352,7 @@ mod testes {
     #[test]
     fn caminho_com_quebra_de_linha_nao_e_gravavel() {
         let mut p = exemplo();
-        p.clipes[0].1.caminho = "a\nb.mp4".into();
+        p.decks[0].clipes[0].1.caminho = "a\nb.mp4".into();
         assert!(!p.gravavel());
     }
 }

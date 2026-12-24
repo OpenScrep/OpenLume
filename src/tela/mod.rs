@@ -3,6 +3,7 @@
 mod areas;
 pub mod avancado;
 mod camadas;
+mod decks;
 mod menu;
 mod previa;
 mod projeto;
@@ -10,6 +11,7 @@ pub mod saida;
 mod saidas;
 pub mod tema;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +26,8 @@ use gpui_kit::{
 
 use crate::config::Config;
 use crate::motor::coluna::TrocaDeColuna;
-use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, Grade, listar_pasta};
+use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, listar_pasta};
+use crate::motor::deck::Decks;
 use crate::motor::mistura::Mescla;
 use crate::motor::projeto::{Projeto, e_composicao};
 use crate::motor::telas;
@@ -39,6 +42,7 @@ const ESPERA_PRIMEIRO_QUADRO: Duration = Duration::from_secs(20);
 /// Maior lado da miniatura, que também serve de prévia do clipe.
 const MINIATURA: (u32, u32) = (480, 270);
 
+#[derive(Clone)]
 pub struct Clipe {
     caminho: PathBuf,
     nome: String,
@@ -66,9 +70,10 @@ pub struct Partida {
 
 pub struct Principal {
     config: Config,
-    grade: Grade<Clipe>,
-    /// Pedido de carga mais recente de cada célula.
-    cargas: [[u64; COLUNAS]; CAMADAS],
+    decks: Decks<Clipe>,
+    /// Pedido de carga mais recente de cada célula de cada deck.
+    cargas: HashMap<(u64, Celula), u64>,
+    ultima_carga: u64,
     /// O clipe no ar e o que está entrando, em cada camada.
     no_ar: [Option<Ativo>; CAMADAS],
     proximo: [Option<(Ativo, Instant)>; CAMADAS],
@@ -121,6 +126,8 @@ pub struct Principal {
     ajuda: Option<(&'static str, &'static str)>,
     menu_aberto: bool,
     renomeando: Option<(Celula, Entity<InputState>, Subscription)>,
+    /// Deck cujo nome está no campo.
+    renomeando_deck: Option<(u64, Entity<InputState>, Subscription)>,
     faders: [Entity<SliderState>; CAMADAS],
     fader_camada: Entity<SliderState>,
     fader_composicao: Entity<SliderState>,
@@ -186,8 +193,9 @@ impl Principal {
         let itens = listar_pasta(&pasta);
         Self {
             config: Config::ler(),
-            grade: Grade::default(),
-            cargas: [[0; COLUNAS]; CAMADAS],
+            decks: Decks::default(),
+            cargas: HashMap::new(),
+            ultima_carga: 0,
             no_ar: Default::default(),
             proximo: Default::default(),
             mesclas: Default::default(),
@@ -225,6 +233,7 @@ impl Principal {
             ajuda: None,
             menu_aberto: false,
             renomeando: None,
+            renomeando_deck: None,
             faders,
             fader_camada,
             fader_composicao,
@@ -287,8 +296,8 @@ impl Principal {
     /// ou a primeira vazia; com a grade cheia, substitui a selecionada.
     fn destino_livre(&self) -> Celula {
         self.selecionado
-            .filter(|&c| self.grade.ver(c).is_none())
-            .or_else(|| self.grade.vazia())
+            .filter(|&c| self.decks.grade().ver(c).is_none())
+            .or_else(|| self.decks.grade().vazia())
             .or(self.selecionado)
             .unwrap_or((0, 0))
     }
@@ -303,9 +312,10 @@ impl Principal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (camada, coluna) = celula;
-        self.cargas[camada][coluna] += 1;
-        let carga = self.cargas[camada][coluna];
+        let camada = celula.0;
+        // O vídeo vai para o deck que está à vista agora.
+        let deck = self.decks.atual().id;
+        let carga = self.nova_carga(deck, celula);
         // A composição guarda o caminho completo.
         let caminho = std::path::absolute(&caminho).unwrap_or(caminho);
         // Na medição a miniatura não é gerada, para não pesar na conta.
@@ -341,16 +351,20 @@ impl Principal {
             principal
                 .update_in(cx, |p, window, cx| {
                     // Outro arquivo foi pedido para a célula nesse meio tempo.
-                    if p.cargas[camada][coluna] != carga {
+                    if p.cargas.get(&(deck, celula)) != Some(&carga) {
                         return;
                     }
                     match resultado {
                         Ok(clipe) => {
+                            let Some(destino) = p.decks.ver_mut(deck) else {
+                                return;
+                            };
+                            let antigo = destino.grade.trocar(celula, Some(clipe));
                             p.aviso = None;
-                            let antigo = p.grade.trocar(celula, Some(clipe));
                             p.soltar_miniatura(antigo, cx);
                             if tocar && p.disparos[camada] == pedido {
-                                p.disparar(celula, window, cx);
+                                p.troca.largar(camada);
+                                p.tocar_clipe(deck, celula, window, cx);
                             }
                         }
                         // A saída não é afetada: só avisa.
@@ -363,20 +377,48 @@ impl Principal {
         .detach();
     }
 
+    fn nova_carga(&mut self, deck: u64, celula: Celula) -> u64 {
+        self.ultima_carga += 1;
+        self.cargas.insert((deck, celula), self.ultima_carga);
+        self.ultima_carga
+    }
+
+    /// Examina os clipes do deck à vista que ainda não foram examinados.
+    fn completar_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let deck = self.decks.atual().id;
+        let faltam: Vec<Celula> = self
+            .decks
+            .grade()
+            .ocupadas()
+            .filter(|&(celula, c)| {
+                c.info.is_none() && !c.indisponivel && !self.cargas.contains_key(&(deck, celula))
+            })
+            .map(|(celula, _)| celula)
+            .collect();
+        for celula in faltam {
+            self.completar(deck, celula, false, window, cx);
+        }
+    }
+
     /// Examina o vídeo de uma célula vinda de uma composição.
     fn completar(
         &mut self,
+        deck: u64,
         celula: Celula,
         tocar: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (camada, coluna) = celula;
-        let Some(caminho) = self.grade.ver(celula).map(|c| c.caminho.clone()) else {
+        let camada = celula.0;
+        let Some(caminho) = self
+            .decks
+            .ver(deck)
+            .and_then(|d| d.grade.ver(celula))
+            .map(|c| c.caminho.clone())
+        else {
             return;
         };
-        self.cargas[camada][coluna] += 1;
-        let carga = self.cargas[camada][coluna];
+        let carga = self.nova_carga(deck, celula);
         let pedido = self.disparos[camada];
         cx.spawn_in(window, async move |principal, cx| {
             let resultado = cx
@@ -389,14 +431,15 @@ impl Principal {
                 .await;
             principal
                 .update_in(cx, |p, window, cx| {
-                    if p.cargas[camada][coluna] != carga {
+                    if p.cargas.get(&(deck, celula)) != Some(&carga) {
                         return;
                     }
                     // O clipe de uma coluna não abriu: nada a esperar dele.
                     if resultado.is_err() && tocar && p.disparos[camada] == pedido {
                         p.troca.largar(camada);
                     }
-                    let Some(clipe) = p.grade.ver_mut(celula) else {
+                    let Some(clipe) = p.decks.ver_mut(deck).and_then(|d| d.grade.ver_mut(celula))
+                    else {
                         return;
                     };
                     match resultado {
@@ -411,7 +454,7 @@ impl Principal {
                                 p.aviso = None;
                             }
                             if tocar && p.disparos[camada] == pedido {
-                                p.tocar_clipe(celula, window, cx);
+                                p.tocar_clipe(deck, celula, window, cx);
                             }
                         }
                         Err(Erro::SemFfmpeg) => p.avisar(Erro::SemFfmpeg, cx),
@@ -432,11 +475,13 @@ impl Principal {
     }
 
     fn avisar_indisponiveis(&mut self, cx: &mut Context<Self>) {
-        let nomes: Vec<&str> = (0..CAMADAS)
-            .flat_map(|l| (0..COLUNAS).map(move |c| (l, c)))
-            .filter_map(|c| self.grade.ver(c))
-            .filter(|c| c.indisponivel)
-            .map(|c| c.nome.as_str())
+        let nomes: Vec<&str> = self
+            .decks
+            .lista()
+            .iter()
+            .flat_map(|d| d.grade.ocupadas())
+            .filter(|(_, c)| c.indisponivel)
+            .map(|(_, c)| c.nome.as_str())
             .collect();
         let texto = self.t(
             "Vídeos ausentes ou inválidos (continuam na grade):",
@@ -493,8 +538,8 @@ impl Principal {
         if self.disparada(celula) {
             self.ejetar(celula.0, cx);
         }
-        self.cargas[celula.0][celula.1] += 1;
-        let antigo = self.grade.trocar(celula, None);
+        self.cargas.remove(&(self.decks.atual().id, celula));
+        let antigo = self.decks.grade_mut().trocar(celula, None);
         self.soltar_miniatura(antigo, cx);
         cx.notify();
     }
@@ -506,7 +551,7 @@ impl Principal {
     }
 
     fn renomear(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(clipe) = self.grade.ver(celula) else {
+        let Some(clipe) = self.decks.grade().ver(celula) else {
             return;
         };
         let nome = clipe.nome.clone();
@@ -535,7 +580,7 @@ impl Principal {
             return;
         };
         let nome = campo.read(cx).value().trim().to_string();
-        if let Some(clipe) = self.grade.ver_mut(celula)
+        if let Some(clipe) = self.decks.grade_mut().ver_mut(celula)
             && gravar
             && !nome.is_empty()
         {
@@ -549,16 +594,22 @@ impl Principal {
     /// Clipe que o painel Clip controla: o selecionado, ou o que está no ar.
     fn celula_do_painel(&self) -> Option<Celula> {
         self.selecionado
-            .filter(|&c| self.grade.ver(c).is_some())
-            .or_else(|| self.principal().map(|a| a.celula))
+            .filter(|&c| self.decks.grade().ver(c).is_some())
+            .or_else(|| {
+                let deck = self.decks.atual().id;
+                self.principal()
+                    .filter(|a| a.deck == deck)
+                    .map(|a| a.celula)
+            })
     }
 
     fn tocar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(celula) = self.celula_do_painel() else {
             return;
         };
+        let deck = self.decks.atual().id;
         match &mut self.no_ar[celula.0] {
-            Some(a) if a.celula == celula && !a.reproducao.terminou() => {
+            Some(a) if a.deck == deck && a.celula == celula && !a.reproducao.terminou() => {
                 a.reproducao.pausar(false);
             }
             _ => self.disparar(celula, window, cx),
@@ -567,8 +618,10 @@ impl Principal {
     }
 
     fn pausar(&mut self, cx: &mut Context<Self>) {
+        let deck = self.decks.atual().id;
         if let Some(celula) = self.celula_do_painel()
             && let Some(a) = &mut self.no_ar[celula.0]
+            && a.deck == deck
             && a.celula == celula
         {
             a.reproducao.pausar(true);
@@ -580,14 +633,15 @@ impl Principal {
         let Some(celula) = self.celula_do_painel() else {
             return;
         };
-        let Some(clipe) = self.grade.ver_mut(celula) else {
+        let Some(clipe) = self.decks.grade_mut().ver_mut(celula) else {
             return;
         };
         clipe.repetir = !clipe.repetir;
         let repetir = clipe.repetir;
+        let deck = self.decks.atual().id;
         let proximo = self.proximo[celula.0].as_mut().map(|(a, _)| a);
         for ativo in self.no_ar[celula.0].as_mut().into_iter().chain(proximo) {
-            if ativo.celula == celula {
+            if ativo.deck == deck && ativo.celula == celula {
                 ativo.reproducao.repetir(repetir);
             }
         }
@@ -597,7 +651,9 @@ impl Principal {
     // --- Imagem ---------------------------------------------------------
 
     fn camada_atual(&self) -> usize {
-        self.celula_do_painel().map_or(0, |c| c.0)
+        self.celula_do_painel()
+            .or_else(|| self.principal().map(|a| a.celula))
+            .map_or(0, |c| c.0)
     }
 
     fn sincronizar_fader_camada(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -847,9 +903,10 @@ impl Principal {
                 return true;
             }
         }
-        if self.renomeando.is_some() {
+        if self.renomeando.is_some() || self.renomeando_deck.is_some() {
             if tecla.key == "escape" {
                 self.terminar_renome(false, cx);
+                self.terminar_renome_de_deck(false, cx);
                 return true;
             }
             return false;

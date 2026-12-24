@@ -9,7 +9,7 @@ Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GP
 ## Como usar
 
 1. Instale o ffmpeg (veja abaixo). O pacote da release não o inclui.
-2. Arraste um vídeo para um quadrado da grade e clique na miniatura para tocar. Clicar no nome só seleciona. O botão **Abrir vídeo**, soltar o arquivo fora da grade ou `openlume video.mp4` carregam e já tocam.
+2. Arraste um vídeo para um quadrado da grade e clique na miniatura para tocar. Clicar no nome só seleciona; arrastar o nome move o clipe. O botão **Abrir vídeo**, soltar o arquivo fora da grade ou `openlume video.mp4` carregam e já tocam.
 3. Clique em **Saída na segunda tela**. A imagem vai para a tela onde a janela principal não está, em tela cheia, com a proporção mantida e fundo preto. Com uma tela só, o botão é **Saída em janela**.
 
 | Tecla | Ação |
@@ -32,9 +32,18 @@ A soma é feita na CPU. Com uma camada só aparecendo não há soma, e o quadro 
 
 Cada clipe toca em repetição até o **Loop** ser desligado. Não há áudio. Se um arquivo não puder ser aberto, o que está no ar continua e o erro aparece na janela. O idioma (português ou inglês), a largura dos painéis e a divisão da grade ficam salvos; a grade de clipes é salva na composição (veja abaixo).
 
+### Decks e organização dos clipes
+
+Um deck é uma página de clipes com a mesma grade de 3 camadas por 8 colunas. Os nomes ficam abaixo da grade: clicar troca de deck sem mexer no que está no ar, e **▶** marca o deck de onde vem um clipe tocando. Uma composição nova começa com três.
+
+- O menu **Deck** tem **Novo** (vazio, no fim da lista), **Duplicar**, **Renomear** e **Remover**. Remover um deck com clipes pede confirmação e tira do ar o que era dele; os arquivos de vídeo não são apagados. Sempre fica pelo menos um deck.
+- **Arraste o nome** de um clipe para outro quadrado para movê-lo; sobre um quadrado ocupado, os dois trocam de lugar. Com **Ctrl** ao soltar, o clipe é copiado, só para um quadrado vazio.
+- Um clipe que está tocando e vai para outra camada continua na camada em que estava, sem quadrado marcado, até outro disparo ou o **X**.
+- Ainda não há: reordenar decks, **Insert Before/After**, **Close** e **Clear Clips**, arrastar ou copiar um clipe de um deck para outro e inserir um clipe entre dois quadrados.
+
 ### Composição
 
-O menu **Composition** tem **New** (Ctrl+N), **Open** (Ctrl+O), **Save** (Ctrl+S) e **Save As** (Ctrl+Shift+S), como no Resolume (no Mac, ⌘). A composição é um arquivo `.olcomp` com os vídeos de cada quadrado (caminho, nome e repetição) e a opacidade, o **B**, o **S** e a mescla de cada camada. Composições salvas pela 0.5.0 abrem normalmente; a 0.5.0 não garante abrir as salvas por esta versão. Os vídeos não são copiados para dentro dela. O preset do Advanced Output é salvo à parte.
+O menu **Composition** tem **New** (Ctrl+N), **Open** (Ctrl+O), **Save** (Ctrl+S) e **Save As** (Ctrl+Shift+S), como no Resolume (no Mac, ⌘). A composição é um arquivo `.olcomp` com os decks, os vídeos de cada quadrado (caminho, nome e repetição) e a opacidade, o **B**, o **S** e a mescla de cada camada. Composições salvas pela 0.5.0 e pela 0.6.0 abrem com os clipes no Deck 1. As salvas por esta versão com decks alterados (outro nome, outra quantidade ou clipes fora do primeiro) não abrem nas anteriores. Os vídeos não são copiados para dentro dela. O preset do Advanced Output é salvo à parte.
 
 - A última composição salva ou aberta volta ao abrir o programa.
 - Vídeo ausente ou estragado continua na grade, marcado **⚠ indisponível**; clicar na miniatura tenta de novo.

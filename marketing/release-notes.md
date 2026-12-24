@@ -38,8 +38,8 @@ O pacote **não inclui o ffmpeg**: instale-o (passo abaixo), senão o app abre m
 4. **Espaço** liga e desliga o apagão. **Esc** encerra a saída. **F**, na janela de saída, alterna a tela cheia.
 5. **X** tira o clipe do ar na camada, **B** esconde a camada, **S** mostra só ela, a barra **V** ajusta a opacidade (botão direito volta a 100%) e **Add ▾** escolhe a mescla (Add, Alpha, Screen ou Multiply).
 6. **Abrir vídeo**, arrastar para fora da grade ou `openlume video.mp4` carregam e já tocam.
-7. Clique no **nome** de um clipe: ele roda no **Preview Monitor** sem ir ao ar.
-8. **Ctrl+S** salva a composição (grade e ajustes das camadas). Feche e abra o programa: ela volta. **Ctrl+N** começa uma nova e **Ctrl+O** abre outra.
+7. Clique no **nome** de um clipe: ele roda no **Preview Monitor** sem ir ao ar. **Arraste o nome** para mover o clipe (sobre outro, trocam de lugar); com **Ctrl** ao soltar num quadrado vazio, copia.
+8. **Ctrl+S** salva a composição (decks, grade e ajustes das camadas). Feche e abra o programa: ela volta. **Ctrl+N** começa uma nova e **Ctrl+O** abre outra.
 
 **Camadas somadas:** os vídeos das três camadas tocam juntos, de baixo (Layer 1) para cima; disparar um clipe só troca o da camada dele. Somar vídeos pesa no processador: em máquina fraca, use 720p. O que aparece em cinza ainda não está disponível.
 
@@ -67,7 +67,7 @@ Se algo falhar, diga o sistema, o tamanho das telas e o que você fez antes.
 5. Feche, renomeie um dos vídeos no disco e abra de novo: o clipe aparece como **indisponível**. Devolva o nome e clique na miniatura para tentar outra vez.
 6. Clique no **nome** de um clipe: a imagem deve se mover no **Preview Monitor** sem ir ao ar.
 
-**Ficou de fora:** a composição guarda o caminho dos vídeos, não os arquivos (leve os vídeos junto); o preset do Advanced Output é salvo à parte; o Preview Monitor é reduzido (até 320x180, 15 quadros por segundo); a aba **Compositions** e os **Decks** ainda não funcionam; não há como religar um vídeo movido para outra pasta; a prévia não para com a janela minimizada.
+**Ficou de fora:** a composição guarda o caminho dos vídeos, não os arquivos (leve os vídeos junto); o preset do Advanced Output é salvo à parte; o Preview Monitor é reduzido (até 320x180, 15 quadros por segundo); a aba **Compositions** ainda não funciona; nos decks ainda não há reordenar, inserir antes ou depois, fechar, limpar todos os clipes nem levar um clipe de um deck para outro; não há como religar um vídeo movido para outra pasta; a prévia não para com a janela minimizada.
 
 **Limitações conhecidas:** **Esc** e **Enter** podem não responder às perguntas de confirmação (use o mouse); **Ctrl+S**, **Ctrl+N** e **Ctrl+O** não funcionam com o foco na janela de saída.
 
@@ -79,9 +79,18 @@ Se algo falhar, diga o sistema, o tamanho das telas e o que você fez antes.
 3. Clique numa coluna com um quadrado vazio: a camada desse quadrado sai do ar quando os clipes novos entram.
 4. Ligue **Ignore Column Trigger** numa camada (marcada com ⊘) e troque de coluna: ela não muda.
 
-Composições salvas pela 0.5.0 abrem normalmente; a 0.5.0 não garante abrir as salvas por esta versão.
+Composições salvas pela 0.5.0 e pela 0.6.0 abrem com os clipes no Deck 1. As salvas por esta versão com decks alterados (outro nome, outra quantidade ou clipes fora do primeiro) não abrem nas anteriores.
+
+### 9. Como testar os decks
+1. Coloque um vídeo no Deck 1 e dispare. Clique em **Deck 2**, abaixo da grade: o vídeo continua no ar.
+2. No menu **Deck**, experimente **Novo**, **Duplicar** e **Renomear**.
+3. **Remover** um deck com clipes pede confirmação; o que estiver no ar dele sai da saída.
+4. Arraste o **nome** de um clipe para outro quadrado; repita com **Ctrl** ao soltar para copiar.
+5. Salve, feche e abra: os decks e os clipes voltam.
 
 ### Formatos e limites
+- Até 32 decks por composição.
+- Decks e arraste do nome foram conferidos só no Linux, em tela virtual.
 - **Desempenho:** com 3 vídeos 1080p num computador sem placa de vídeo, a saída cai para 4 a 8 quadros por segundo (medido em Linux, máquina virtual). Nesse caso, prefira 720p.
 - Testes de vídeo com material sintético, em máquinas virtuais sem placa de vídeo.
 - A fluidez pode ficar abaixo da do arquivo, principalmente sem placa de vídeo. Nos testes sem placa, esta interface ficou mais pesada que a versão anterior.

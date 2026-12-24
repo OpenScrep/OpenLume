@@ -34,6 +34,41 @@ impl<T> Grade<T> {
         std::mem::replace(&mut self.celulas[camada][coluna], clipe)
     }
 
+    /// Células ocupadas, na ordem das camadas e colunas.
+    pub fn ocupadas(&self) -> impl Iterator<Item = (Celula, &T)> {
+        (0..CAMADAS)
+            .flat_map(|l| (0..COLUNAS).map(move |c| (l, c)))
+            .filter_map(|c| Some((c, self.ver(c)?)))
+    }
+
+    /// Arrastar o nome de um clipe: move para a célula vazia, troca de lugar
+    /// com o clipe da ocupada ou, com `copiar`, deixa uma cópia na vazia.
+    pub fn arrastar(&mut self, de: Celula, para: Celula, copiar: bool) -> Arraste
+    where
+        T: Clone,
+    {
+        if de == para || self.ver(de).is_none() {
+            return Arraste::Nada;
+        }
+        let ocupada = self.ver(para).is_some();
+        if copiar {
+            if ocupada {
+                return Arraste::Recusado;
+            }
+            let copia = self.ver(de).cloned();
+            self.trocar(para, copia);
+            return Arraste::Copiado;
+        }
+        let origem = self.trocar(de, None);
+        let destino = self.trocar(para, origem);
+        self.trocar(de, destino);
+        if ocupada {
+            Arraste::Trocados
+        } else {
+            Arraste::Movido
+        }
+    }
+
     /// Primeira célula vazia, começando pela camada de baixo.
     pub fn vazia(&self) -> Option<Celula> {
         (0..CAMADAS)
@@ -50,6 +85,17 @@ impl<T> Grade<T> {
             .map(|camada| ((camada, coluna), self.ver((camada, coluna)).is_some()))
             .collect()
     }
+}
+
+/// O que o arraste de um clipe fez.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arraste {
+    Nada,
+    Movido,
+    Trocados,
+    Copiado,
+    /// Cópia sobre uma célula ocupada: nada muda.
+    Recusado,
 }
 
 /// Extensões que o painel Files mostra.
@@ -118,6 +164,22 @@ pub fn pasta_acima(pasta: &std::path::Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn arrastar_move_troca_ou_copia() {
+        let mut g = Grade::<u8>::default();
+        g.trocar((0, 0), Some(1));
+        g.trocar((1, 2), Some(2));
+        assert_eq!(g.arrastar((0, 0), (0, 0), false), Arraste::Nada);
+        assert_eq!(g.arrastar((2, 0), (0, 1), false), Arraste::Nada);
+        assert_eq!(g.arrastar((0, 0), (0, 5), false), Arraste::Movido);
+        assert_eq!(g.arrastar((0, 5), (1, 2), false), Arraste::Trocados);
+        assert_eq!((g.ver((0, 5)), g.ver((1, 2))), (Some(&2), Some(&1)));
+        assert_eq!(g.arrastar((0, 5), (1, 2), true), Arraste::Recusado);
+        assert_eq!(g.arrastar((0, 5), (2, 7), true), Arraste::Copiado);
+        assert_eq!((g.ver((0, 5)), g.ver((2, 7))), (Some(&2), Some(&2)));
+        assert_eq!(g.ocupadas().count(), 3);
+    }
 
     #[test]
     fn lista_as_unidades_presentes() {

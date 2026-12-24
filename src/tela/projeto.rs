@@ -6,8 +6,10 @@ use gpui_kit::{Context, PathPromptOptions, PromptLevel, Window};
 
 use super::{Clipe, Principal};
 use crate::config;
-use crate::motor::composicao::{CAMADAS, COLUNAS};
-use crate::motor::projeto::{Camada, ClipeSalvo, EXTENSAO, Projeto, e_composicao};
+use crate::motor::composicao::Grade;
+use crate::motor::projeto::{
+    Camada, ClipeSalvo, DeckSalvo, EXTENSAO, Projeto, TAMANHO_MAXIMO, e_composicao,
+};
 
 /// O que fazer depois de resolver as alterações não salvas.
 #[derive(Clone)]
@@ -20,21 +22,26 @@ pub(super) enum Depois {
 
 impl Principal {
     pub(super) fn projeto_atual(&self) -> Projeto {
-        let mut clipes = Vec::new();
-        for camada in 0..CAMADAS {
-            for coluna in 0..COLUNAS {
-                if let Some(c) = self.grade.ver((camada, coluna)) {
-                    clipes.push((
-                        (camada, coluna),
-                        ClipeSalvo {
+        let decks = self
+            .decks
+            .lista()
+            .iter()
+            .map(|d| DeckSalvo {
+                nome: d.nome.clone(),
+                clipes: d
+                    .grade
+                    .ocupadas()
+                    .map(|(celula, c)| {
+                        let clipe = ClipeSalvo {
                             caminho: c.caminho.clone(),
                             nome: c.nome.clone(),
                             repetir: c.repetir,
-                        },
-                    ));
-                }
-            }
-        }
+                        };
+                        (celula, clipe)
+                    })
+                    .collect(),
+            })
+            .collect();
         Projeto {
             opacidade: self.opacidade_composicao,
             camadas: std::array::from_fn(|i| Camada {
@@ -44,7 +51,7 @@ impl Principal {
                 solo: self.solo == Some(i),
                 ignora_coluna: self.ignora_coluna[i],
             }),
-            clipes,
+            decks,
         }
     }
 
@@ -76,7 +83,7 @@ impl Principal {
         if self.perguntando {
             return;
         }
-        self.terminar_renome(true, cx);
+        self.terminar_renomes(cx);
         // Nova e Abrir tiram da saída o que está tocando.
         let apaga_a_saida = matches!(depois, Depois::Nova | Depois::Abrir(_)) && self.algo_no_ar();
         if self.alterada() {
@@ -133,7 +140,7 @@ impl Principal {
 
     /// Pergunta na janela principal. Enquanto espera, o mouse não alcança os
     /// controles de trás.
-    fn perguntar(
+    pub(super) fn perguntar(
         &mut self,
         mensagem: &str,
         detalhe: &str,
@@ -183,7 +190,7 @@ impl Principal {
     pub fn pode_fechar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // Um nome ainda no campo conta como alteração.
         if !self.perguntando {
-            self.terminar_renome(true, cx);
+            self.terminar_renomes(cx);
         }
         if self.medicao.is_some() || (!self.perguntando && !self.alterada()) {
             return true;
@@ -202,7 +209,7 @@ impl Principal {
         if self.perguntando {
             return;
         }
-        self.terminar_renome(true, cx);
+        self.terminar_renomes(cx);
         match self.arquivo.clone() {
             Some(caminho) => {
                 if self.gravar_em(caminho, cx)
@@ -224,7 +231,7 @@ impl Principal {
         if self.perguntando {
             return;
         }
-        self.terminar_renome(true, cx);
+        self.terminar_renomes(cx);
         let pasta = self
             .arquivo
             .as_deref()
@@ -424,7 +431,7 @@ impl Principal {
         let caminho = std::path::absolute(caminho).unwrap_or_else(|_| caminho.to_path_buf());
         let lido = std::fs::metadata(&caminho)
             .ok()
-            .filter(|m| m.is_file() && m.len() <= 1_000_000)
+            .filter(|m| m.is_file() && m.len() <= TAMANHO_MAXIMO as u64)
             .and_then(|_| std::fs::read_to_string(&caminho).ok())
             .and_then(|t| Projeto::de_xml(&t));
         match lido {
@@ -455,16 +462,8 @@ impl Principal {
         self.previa.parar(cx);
         self.ejetar_tudo(cx);
         // Exames ainda em andamento deixam de valer.
-        for carga in self.cargas.iter_mut().flatten() {
-            *carga += 1;
-        }
-        let mut antiga = std::mem::take(&mut self.grade);
-        for camada in 0..CAMADAS {
-            for coluna in 0..COLUNAS {
-                let clipe = antiga.trocar((camada, coluna), None);
-                self.soltar_miniatura(clipe, cx);
-            }
-        }
+        self.cargas.clear();
+        self.renomeando_deck = None;
         self.opacidade_composicao = projeto.opacidade;
         self.fader_composicao
             .update(cx, |s, cx| s.set_value(projeto.opacidade, window, cx));
@@ -477,22 +476,28 @@ impl Principal {
         }
         self.solo = projeto.camadas.iter().position(|c| c.solo);
         self.sincronizar_fader_camada(window, cx);
-        for (celula, clipe) in &projeto.clipes {
-            self.grade.trocar(
-                *celula,
-                Some(Clipe {
-                    caminho: clipe.caminho.clone(),
-                    nome: clipe.nome.clone(),
-                    info: None,
-                    miniatura: None,
-                    repetir: clipe.repetir,
-                    indisponivel: false,
-                }),
-            );
+        let antigos = self.decks.substituir(projeto.decks.into_iter().map(|d| {
+            let mut grade = Grade::default();
+            for (celula, clipe) in d.clipes {
+                grade.trocar(
+                    celula,
+                    Some(Clipe {
+                        caminho: clipe.caminho,
+                        nome: clipe.nome,
+                        info: None,
+                        miniatura: None,
+                        repetir: clipe.repetir,
+                        indisponivel: false,
+                    }),
+                );
+            }
+            (d.nome, grade)
+        }));
+        for deck in antigos {
+            self.soltar_deck(deck, cx);
         }
-        for (celula, _) in &projeto.clipes {
-            self.completar(*celula, false, window, cx);
-        }
+        // Só o deck à vista é examinado já; os outros, ao serem abertos.
+        self.completar_deck(window, cx);
         self.salvo = self.projeto_atual().xml();
         self.publicar(cx);
     }

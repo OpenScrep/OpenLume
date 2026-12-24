@@ -161,10 +161,24 @@ impl Principal {
                 ))
             }),
         );
+        let um_deck = self.decks.lista().len() == 1;
         let deck = self.menu_de(
             "Deck",
             cx,
-            Box::new(|menu, _, ingles, _| menu.item(indisponivel("Deck", ingles))),
+            Box::new(move |menu, p, ingles, _| {
+                let t = |pt: &'static str, en: &'static str| if ingles { en } else { pt };
+                let remover = t("Remover", "Remove");
+                menu.item(item(p, t("Novo", "New"), |p, w, cx| p.novo_deck(w, cx)))
+                    .item(item(p, t("Duplicar", "Duplicate"), |p, w, cx| {
+                        p.duplicar_deck(w, cx)
+                    }))
+                    .item(item(p, t("Renomear", "Rename"), |p, w, cx| {
+                        p.renomear_deck(w, cx)
+                    }))
+                    .item(
+                        item(p, remover, |p, w, cx| p.pedir_remover_deck(w, cx)).disabled(um_deck),
+                    )
+            }),
         );
         let grupo = self.menu_de(
             "Group",

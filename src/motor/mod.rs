@@ -4,6 +4,7 @@
 pub mod avancada;
 pub mod coluna;
 pub mod composicao;
+pub mod deck;
 pub mod geometria;
 pub mod mapa;
 pub mod mistura;

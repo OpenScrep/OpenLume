@@ -84,7 +84,7 @@ impl Principal {
         if self.disparada(celula) {
             return Fonte::Parada;
         }
-        match self.grade.ver(celula) {
+        match self.decks.grade().ver(celula) {
             Some(clipe) => match &clipe.info {
                 Some(info) => Fonte::Arquivo(clipe.caminho.clone(), info.clone()),
                 None => Fonte::Parada,

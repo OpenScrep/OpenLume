@@ -21,6 +21,9 @@ const ESPERA_MONITOR: Duration = Duration::from_millis(150);
 
 /// O clipe no ar numa camada, ou o que está sendo preparado para entrar.
 pub(super) struct Ativo {
+    /// Deck e célula do clipe na grade. Deck 0: o clipe foi levado para outra
+    /// camada ou o deck foi removido, e nenhuma célula o representa.
+    pub deck: u64,
     pub celula: Celula,
     pub reproducao: Reproducao,
     /// Último quadro decodificado.
@@ -76,7 +79,14 @@ impl Principal {
     // --- Consultas ------------------------------------------------------
 
     pub(super) fn ativo_em(&self, celula: Celula) -> Option<&Ativo> {
-        self.no_ar[celula.0].as_ref().filter(|a| a.celula == celula)
+        self.no_ar[celula.0]
+            .as_ref()
+            .filter(|a| self.da_celula(a, celula))
+    }
+
+    /// O clipe no ar é o desta célula do deck à vista.
+    pub(super) fn da_celula(&self, ativo: &Ativo, celula: Celula) -> bool {
+        ativo.deck == self.decks.atual().id && ativo.celula == celula
     }
 
     /// O clipe está no ar ou entrando.
@@ -84,7 +94,7 @@ impl Principal {
         self.ativo_em(celula).is_some()
             || self.proximo[celula.0]
                 .as_ref()
-                .is_some_and(|(a, _)| a.celula == celula)
+                .is_some_and(|(a, _)| self.da_celula(a, celula))
     }
 
     pub(super) fn algo_no_ar(&self) -> bool {
@@ -164,12 +174,14 @@ impl Principal {
     pub(super) fn disparar(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
         // A camada passa a ser deste disparo, e não de uma coluna anterior.
         self.troca.largar(celula.0);
-        self.tocar_clipe(celula, window, cx);
+        self.tocar_clipe(self.decks.atual().id, celula, window, cx);
     }
 
-    /// O disparo em si, também o de uma coluna ou o que esperava o exame.
+    /// O disparo em si, também o de uma coluna ou o que esperava o exame (o
+    /// deck do clipe pode já não ser o da vista).
     pub(super) fn tocar_clipe(
         &mut self,
+        deck: u64,
         celula: Celula,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -178,29 +190,35 @@ impl Principal {
         let limite = self.limite();
         let camada = celula.0;
         self.disparos[camada] += 1;
-        let Some(clipe) = self.grade.ver(celula) else {
+        let Some(clipe) = self.decks.ver(deck).and_then(|d| d.grade.ver(celula)) else {
             self.troca.largar(camada);
             return;
         };
+        let a_vista = deck == self.decks.atual().id;
         let Some(info) = clipe.info.clone() else {
             // Ausente ou ainda não examinado: tenta de novo e toca.
-            self.selecionado = Some(celula);
-            self.completar(celula, true, window, cx);
+            if a_vista {
+                self.selecionado = Some(celula);
+            }
+            self.completar(deck, celula, true, window, cx);
             return;
         };
         let tamanho = video::caber(info.largura, info.altura, limite);
         // A prévia sai da frente antes do disparo.
         self.previa.parar(cx);
-        let Some(clipe) = self.grade.ver(celula) else {
+        let Some(clipe) = self.decks.ver(deck).and_then(|d| d.grade.ver(celula)) else {
             return;
         };
         let pedido = Instant::now();
         match Reproducao::iniciar(&clipe.caminho, info, tamanho, clipe.repetir) {
             Ok(reproducao) => {
-                self.selecionado = Some(celula);
+                if a_vista {
+                    self.selecionado = Some(celula);
+                }
                 self.fechar_previa_arquivo(cx);
                 self.proximo[camada] = Some((
                     Ativo {
+                        deck,
                         celula,
                         reproducao,
                         quadro: None,
@@ -226,7 +244,8 @@ impl Principal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let alvos = self.grade.coluna(coluna, &self.ignora_coluna);
+        let alvos = self.decks.grade().coluna(coluna, &self.ignora_coluna);
+        let deck = self.decks.atual().id;
         // O que ainda estava abrindo nessas camadas não entra mais.
         for &((camada, _), _) in &alvos {
             self.disparos[camada] += 1;
@@ -237,7 +256,7 @@ impl Principal {
         }
         for (celula, tem_clipe) in alvos {
             if tem_clipe {
-                self.tocar_clipe(celula, window, cx);
+                self.tocar_clipe(deck, celula, window, cx);
             }
         }
         cx.notify();

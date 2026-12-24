@@ -34,6 +34,29 @@ static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
     ))
 });
 
+/// Clipe arrastado pelo nome.
+#[derive(Clone)]
+struct ArrastoDeClipe {
+    deck: u64,
+    celula: Celula,
+    nome: SharedString,
+}
+
+impl Render for ArrastoDeClipe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .bg(rgb(CONTROLE))
+            .border_1()
+            .border_color(rgb(SELECAO))
+            .text_size(px(11.))
+            .text_color(rgb(TEXTO))
+            .child(self.nome.clone())
+    }
+}
+
 /// Vídeo arrastado do painel Files.
 #[derive(Clone)]
 struct Arrastado(PathBuf);
@@ -181,8 +204,13 @@ impl Principal {
     // --- A grade: composição, camadas, colunas e clipes (B, C, D) -------
 
     fn grade_de_clipes(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let disparadas: [bool; COLUNAS] =
-            std::array::from_fn(|coluna| self.no_ar.iter().flatten().any(|a| a.celula.1 == coluna));
+        let disparadas: [bool; COLUNAS] = std::array::from_fn(|coluna| {
+            let deck = self.decks.atual().id;
+            self.no_ar
+                .iter()
+                .flatten()
+                .any(|a| a.deck == deck && a.celula.1 == coluna)
+        });
         let composicao = div()
             .flex()
             .items_center()
@@ -397,7 +425,7 @@ impl Principal {
         let (camada, coluna) = celula;
         let no_ar = self.ativo_em(celula).is_some();
         let selecionada = self.selecionado == Some(celula);
-        let clipe = self.grade.ver(celula);
+        let clipe = self.decks.grade().ver(celula);
         let cheia = clipe.is_some();
         let miniatura = clipe.and_then(|c| c.miniatura.clone());
         let indisponivel = clipe.is_some_and(|c| c.indisponivel);
@@ -450,12 +478,22 @@ impl Principal {
             .text_color(rgb(if no_ar { FUNDO } else { TEXTO }))
             .on_hover(self.explicar(
                 (
-                    "Nome do clipe: clique só seleciona. Botão direito renomeia ou limpa.",
-                    "Clip name: click only selects. Right click renames or clears.",
+                    "Nome do clipe: clique só seleciona. Arraste para mover (sobre outro, trocam \
+                     de lugar); com Ctrl ao soltar, copia. Botão direito renomeia ou limpa.",
+                    "Clip name: click only selects. Drag to move (onto another, they swap); \
+                     hold Ctrl on release to copy. Right click renames or clears.",
                 ),
                 cx,
             ))
             .on_click(cx.listener(move |p, _, window, cx| p.selecionar(celula, window, cx)));
+        let faixa = faixa.when(cheia && renomeando.is_none(), |d| {
+            let arrasto = ArrastoDeClipe {
+                deck: self.decks.atual().id,
+                celula,
+                nome: nome.clone(),
+            };
+            d.on_drag(arrasto, |a, _, _, cx| cx.new(|_| a.clone()))
+        });
         let faixa = match renomeando {
             Some(campo) => faixa.child(Input::new(&campo)),
             None if no_ar => faixa.child(SharedString::from(format!("▶ {nome}"))),
@@ -477,6 +515,10 @@ impl Principal {
             .child(faixa)
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(rgb(SELECAO)))
             .drag_over::<Arrastado>(|s, _, _, _| s.border_color(rgb(SELECAO)))
+            .drag_over::<ArrastoDeClipe>(|s, _, _, _| s.border_color(rgb(SELECAO)))
+            .on_drop(cx.listener(move |p, clipe: &ArrastoDeClipe, window, cx| {
+                p.arrastar_clipe(clipe.deck, clipe.celula, celula, window, cx);
+            }))
             .on_drop(cx.listener(move |p, soltos: &ExternalPaths, window, cx| {
                 p.soltar_na_celula(soltos.paths(), celula, window, cx);
             }))
@@ -504,7 +546,65 @@ impl Principal {
 
     // --- Misturador, decks e barra (E, F, G) ----------------------------
 
-    fn barra_de_decks(&self) -> impl IntoElement + use<> {
+    fn barra_de_decks(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let atual = self.decks.atual().id;
+        let mut abas = div()
+            .id("decks")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .overflow_x_scroll();
+        let lista: Vec<(u64, SharedString)> = self
+            .decks
+            .lista()
+            .iter()
+            .map(|d| (d.id, d.nome.clone().into()))
+            .collect();
+        for (id, nome) in lista {
+            // ▶ marca o deck que tem clipe no ar ou entrando.
+            let no_ar = self
+                .no_ar
+                .iter()
+                .flatten()
+                .chain(self.proximo.iter().flatten().map(|(a, _)| a))
+                .any(|a| a.deck == id);
+            let campo = self
+                .renomeando_deck
+                .as_ref()
+                .filter(|r| r.0 == id)
+                .map(|r| r.1.clone());
+            if let Some(campo) = campo {
+                abas = abas.child(div().flex_none().w(px(160.)).child(Input::new(&campo)));
+                continue;
+            }
+            abas = abas.child(
+                self.botao(
+                    format!("deck-{id}"),
+                    (
+                        "Deck: página de clipes. Clique para ver os clipes dele; o que está no \
+                         ar continua tocando. Menu Deck: novo, duplicar, renomear, remover.",
+                        "Deck: a page of clips. Click to see its clips; whatever is on air keeps \
+                         playing. Deck menu: new, duplicate, rename, remove.",
+                    ),
+                    cx,
+                )
+                .flex_none()
+                .max_w(px(160.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .when(id == atual, |d| d.bg(rgb(SELECAO)).text_color(rgb(FUNDO)))
+                .when(no_ar, |d| d.border_color(rgb(AR)))
+                // Nome comprido termina em reticências.
+                .child(div().min_w_0().truncate().child(if no_ar {
+                    SharedString::from(format!("▶ {nome}"))
+                } else {
+                    nome
+                }))
+                .on_click(cx.listener(move |p, _, window, cx| p.mostrar_deck(id, window, cx))),
+            );
+        }
         div()
             .flex()
             .flex_none()
@@ -524,9 +624,7 @@ impl Principal {
                     .child(self.inativo("ab-ant", "⏮"))
                     .child(self.inativo("ab-prox", "⏭")),
             )
-            .child(self.inativo("deck-1", "Deck 1"))
-            .child(self.inativo("deck-2", "Deck 2"))
-            .child(self.inativo("deck-3", "Deck 3"))
+            .child(abas)
     }
 
     fn barra_de_tempo(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -645,7 +743,7 @@ impl Principal {
             ),
             None => self
                 .selecionado
-                .and_then(|c| self.grade.ver(c))
+                .and_then(|c| self.decks.grade().ver(c))
                 .map_or((None, String::new()), |c| {
                     (c.miniatura.clone(), c.nome.clone())
                 }),
@@ -806,7 +904,7 @@ impl Principal {
             .bg(rgb(PAINEL))
             .child(div().text_size(px(12.)).child("Clip"));
         let celula = self.celula_do_painel();
-        let Some(clipe) = celula.and_then(|c| self.grade.ver(c)) else {
+        let Some(clipe) = celula.and_then(|c| self.decks.grade().ver(c)) else {
             return painel
                 .child(secundario(
                     self.t("Nenhum clipe selecionado.", "No clip selected.")
@@ -1094,7 +1192,7 @@ impl Principal {
     }
 
     fn janela_de_ajuda(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let linhas: [(&str, &str); 8] = [
+        let linhas: [(&str, &str); 9] = [
             (
                 "As camadas tocam juntas, somadas de baixo (Layer 1) para cima. Disparar um clipe \
                  só troca o da camada dele. O título da coluna dispara os dela e limpa a camada com \
@@ -1105,9 +1203,17 @@ impl Principal {
             ),
             (
                 "Arraste um vídeo para uma célula, ou use Abrir vídeo. Clique na miniatura para \
-                 tocar; clique no nome só para selecionar.",
+                 tocar; clique no nome só para selecionar. Arraste o nome para mover o clipe (sobre \
+                 outro, trocam de lugar); com Ctrl ao soltar numa célula vazia, copia.",
                 "Drag a video onto a cell, or use Open video. Click the thumbnail to play; click \
-                 the name to just select.",
+                 the name to just select. Drag the name to move the clip (onto another, they swap); \
+                 hold Ctrl on release over an empty slot to copy.",
+            ),
+            (
+                "Decks são páginas de clipes: clique no nome, abaixo da grade, para trocar; o que \
+                 está no ar continua. O menu Deck cria, duplica, renomeia e remove.",
+                "Decks are pages of clips: click a name below the grid to switch; whatever is on \
+                 air keeps playing. The Deck menu creates, duplicates, renames and removes them.",
             ),
             (
                 "Por camada: X tira do ar, B esconde, S mostra só ela, V ajusta a opacidade (botão \
@@ -1218,7 +1324,7 @@ impl Render for Principal {
         // O que sobra depois do menu, das barras e do status.
         let livre = (altura - 30. - 30. - 48. - 24.).max(200.);
         let grade = self.grade_de_clipes(cx);
-        let decks = self.barra_de_decks();
+        let decks = self.barra_de_decks(cx);
         let tempo = self.barra_de_tempo(cx);
         let paineis = [
             self.monitores(cx),
