@@ -86,12 +86,16 @@ try {
     $sem = $show -replace '\.olcomp$',''
     Teclas "$sem{ENTER}" '4e-apos-enter'
     if ((Get-Content $show -Raw).Trim() -eq 'SENTINELA') { Write-Host 'SOBRESCREVEU_ANTES_DE_RESPONDER=nao' } else { Write-Host 'SOBRESCREVEU_ANTES_DE_RESPONDER=sim' }
-    Teclas '{ESC}' '4f-apos-esc'
+    Clique 625 378 '4f-cancelar'
     if ((Get-Content $show -Raw).Trim() -eq 'SENTINELA') { Write-Host 'APOS_CANCELAR_INTACTO=sim' } else { Write-Host 'APOS_CANCELAR_INTACTO=nao' }
+    Teclas '^+s' $null
+    Teclas "$sem{ENTER}" '4f2-confirmar-de-novo'
+    Clique 533 378 '4f3-substituir'
+    if ((Get-Content $show -Raw).Trim() -eq 'SENTINELA') { Write-Host 'SUBSTITUIR_GRAVOU=nao' } else { Write-Host 'SUBSTITUIR_GRAVOU=sim' }
     # Ctrl+N com clipe no ar deve pedir confirmação
     Clique 298 305 '4g-no-ar'
     Teclas '^n' '4h-nova'
-    Teclas '{ESC}' '4i-nova-cancelada'
+    Clique 625 378 '4i-nova-cancelada'
     Clique 492 38 '5-menu-output'
     Clique 505 163 '6-advanced'
     if ([W]::Titulos([uint32]$p.Id) -contains 'Advanced Output') { Write-Host 'ADVANCED_OUTPUT=aberto' } else { Write-Host 'ADVANCED_OUTPUT=nao_aberto' }
