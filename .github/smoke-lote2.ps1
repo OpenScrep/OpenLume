@@ -67,29 +67,32 @@ function Fechar {
 
 $comp = Join-Path (Resolve-Path $Out) 'camadas.olcomp'
 # Formato da 0.5.0 (sem blend nem solo), para conferir a compatibilidade.
+$extra = @(@(1,'v3'), @(2,'v1')) | ForEach-Object { "  <Clip layer=`"$($_[0])`" column=`"2`" name=`"c2-$($_[1])`" path=`"$((Resolve-Path "$($_[1]).mp4").Path)`" loop=`"true`"/>" }
 $clipes = 1..3 | ForEach-Object { "  <Clip layer=`"$_`" column=`"1`" name=`"v$_`" path=`"$((Resolve-Path "v$_.mp4").Path)`" loop=`"true`"/>" }
 @('<?xml version="1.0" encoding="UTF-8"?>', '<OpenLumeComposition version="1" opacity="1">',
   '  <Layer index="1" opacity="1" hidden="false"/>', '  <Layer index="2" opacity="0.5" hidden="false"/>',
-  '  <Layer index="3" opacity="0.5" hidden="false"/>') + $clipes + '</OpenLumeComposition>' | Set-Content $comp
+  '  <Layer index="3" opacity="0.5" hidden="false"/>') + $clipes + $extra + '</OpenLumeComposition>' | Set-Content $comp
 $env:OPENLUME_LOG = '1'
+function Ritmo($passo) { Start-Sleep -Seconds 3; $l = Get-Content "$Out\stderr-1-aberta.txt" | Select-String 'ritmo' | Select-Object -Last 1; Write-Host "LOG| $passo (total de linhas ritmo: $((Get-Content "$Out\stderr-1-aberta.txt" | Select-String 'ritmo').Count)) $l" }
 $p = $null
 try {
     Abrir @($comp) '1-aberta'
-    Clique 297 66 '2-coluna1'
-    Start-Sleep -Seconds 20; Captura '3-tres-camadas'
-    Clique 71 223 '4-solo-layer2'
-    Clique 71 223 '5-sem-solo'
-    Clique 201 124 '6-menu-mescla'
-    Teclas '{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}' '7-mescla-escolhida'
-    Teclas '^s' '8-salva'
+    Clique 297 66 '2-coluna1'; Ritmo 'coluna1'
+    Clique 201 220 '3-menu-layer2'
+    Teclas '{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}' '4-layer2-ignora'
+    Clique 418 66 '5-coluna2-vazio-na-layer3'; Ritmo 'coluna2'
+    Clique 538 66 '6-coluna3-toda-vazia'; Ritmo 'coluna3'
+    Clique 297 66 '7-coluna1-volta'; Ritmo 'coluna1b'
+    Clique 201 124 '8-menu-layer3'
+    Teclas '{DOWN}{DOWN}{ENTER}' '9-layer3-alpha'
+    Clique 201 124 '10-menu-layer3'
+    Teclas '{DOWN}{DOWN}{DOWN}{ENTER}' '11-layer3-screen'
+    Teclas '^s' '12-salva'
     Get-Content $comp | ForEach-Object { Write-Host "OLCOMP| $_" }
     Fechar
-    Abrir @() '9-reaberta'
-    if ([W]::Titulos([uint32]$p.Id) -like 'OpenLume - camadas*') { Write-Host 'REABRIU=ok' } else { Write-Host 'REABRIU=nao' }
-    Clique 297 66 '10-coluna1-de-novo'
-    Clique 492 38 '11-menu-output'
-    Clique 505 163 '12-advanced'
-    if ([W]::Titulos([uint32]$p.Id) -contains 'Advanced Output') { Write-Host 'ADVANCED_OUTPUT=aberto' } else { Write-Host 'ADVANCED_OUTPUT=nao_aberto' }
+    Abrir @() '13-reaberta'
+    Clique 297 66 '14-coluna1'
+    Clique 418 66 '15-coluna2'
     Fechar
 }
 finally {
