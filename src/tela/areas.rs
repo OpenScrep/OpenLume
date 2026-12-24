@@ -238,9 +238,9 @@ impl Principal {
                     format!("coluna-{coluna}"),
                     (
                         "Coluna: toca os clipes dela, cada um na sua camada. Espaço vazio tira a \
-                         camada do ar, salvo com Ignore Column Trigger.",
+                         camada do ar quando os clipes entram, salvo com Ignore Column Trigger.",
                         "Column: plays its clips, each on its layer. An empty slot ejects the \
-                         layer, unless it has Ignore Column Trigger on.",
+                         layer once the clips come in, unless it has Ignore Column Trigger on.",
                     ),
                     cx,
                 )

@@ -33,7 +33,7 @@ O pacote **não inclui o ffmpeg**: instale-o (passo abaixo), senão o app abre m
 
 ### 4. A tela que já toca (passo a passo)
 1. Arraste um vídeo (MP4) para um quadrado da grade. Aparece a miniatura. A aba **Files**, à direita, também serve: arraste o arquivo de lá.
-2. Clique na **miniatura** para colocar no ar. Clicar no **nome** só seleciona. **Column 1** a **Column 8** disparam todos os clipes da coluna, cada um na sua camada; camada com o quadrado vazio nessa coluna sai do ar. Para uma camada continuar tocando, ligue **Ignore Column Trigger** no botão Add ▾ dela.
+2. Clique na **miniatura** para colocar no ar. Clicar no **nome** só seleciona. **Column 1** a **Column 8** disparam todos os clipes da coluna, cada um na sua camada; camada com o quadrado vazio nessa coluna sai do ar quando os clipes novos entram. Para uma camada continuar tocando, ligue **Ignore Column Trigger** no botão Add ▾ dela.
 3. Ligue o projetor ou segundo monitor e clique em **Saída na segunda tela** (com uma tela só, **Saída em janela**).
 4. **Espaço** liga e desliga o apagão. **Esc** encerra a saída. **F**, na janela de saída, alterna a tela cheia.
 5. **X** tira o clipe do ar na camada, **B** esconde a camada, **S** mostra só ela, a barra **V** ajusta a opacidade (botão direito volta a 100%) e **Add ▾** escolhe a mescla (Add, Alpha, Screen ou Multiply).
