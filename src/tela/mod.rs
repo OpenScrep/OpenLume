@@ -20,8 +20,8 @@ use gpui_kit::component::input::{InputEvent, InputState, SelectAll};
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, Focusable as _, PathPromptOptions, RenderImage, Subscription,
-    Window,
+    AppContext as _, Context, Entity, Focusable as _, PathPromptOptions, RenderImage, ScrollHandle,
+    Subscription, Window,
 };
 
 use crate::config::Config;
@@ -73,6 +73,8 @@ pub struct Principal {
     decks: Decks<Clipe>,
     /// Pedido de carga mais recente de cada célula de cada deck.
     cargas: HashMap<(u64, Celula), u64>,
+    /// Rolagem da barra de decks.
+    rolagem_decks: ScrollHandle,
     ultima_carga: u64,
     /// O clipe no ar e o que está entrando, em cada camada.
     no_ar: [Option<Ativo>; CAMADAS],
@@ -195,6 +197,7 @@ impl Principal {
             config: Config::ler(),
             decks: Decks::default(),
             cargas: HashMap::new(),
+            rolagem_decks: ScrollHandle::new(),
             ultima_carga: 0,
             no_ar: Default::default(),
             proximo: Default::default(),
@@ -474,6 +477,19 @@ impl Principal {
         .detach();
     }
 
+    fn texto_indisponiveis(&self) -> &'static str {
+        self.t(
+            "Vídeos ausentes ou inválidos (continuam na grade):",
+            "Missing or invalid videos (kept in the grid):",
+        )
+    }
+
+    fn avisando_indisponiveis(&self) -> bool {
+        let texto = self.texto_indisponiveis();
+        self.aviso.as_ref().is_some_and(|a| a.starts_with(texto))
+    }
+
+    /// Lista os vídeos ausentes de todos os decks; sem nenhum, tira o aviso.
     fn avisar_indisponiveis(&mut self, cx: &mut Context<Self>) {
         let nomes: Vec<&str> = self
             .decks
@@ -483,11 +499,8 @@ impl Principal {
             .filter(|(_, c)| c.indisponivel)
             .map(|(_, c)| c.nome.as_str())
             .collect();
-        let texto = self.t(
-            "Vídeos ausentes ou inválidos (continuam na grade):",
-            "Missing or invalid videos (kept in the grid):",
-        );
-        self.aviso = Some(format!("{texto} {}", nomes.join(", ")));
+        let texto = self.texto_indisponiveis();
+        self.aviso = (!nomes.is_empty()).then(|| format!("{texto} {}", nomes.join(", ")));
         cx.notify();
     }
 
@@ -596,9 +609,8 @@ impl Principal {
         self.selecionado
             .filter(|&c| self.decks.grade().ver(c).is_some())
             .or_else(|| {
-                let deck = self.decks.atual().id;
                 self.principal()
-                    .filter(|a| a.deck == deck)
+                    .filter(|a| self.da_celula(a, a.celula))
                     .map(|a| a.celula)
             })
     }
@@ -607,22 +619,22 @@ impl Principal {
         let Some(celula) = self.celula_do_painel() else {
             return;
         };
-        let deck = self.decks.atual().id;
-        match &mut self.no_ar[celula.0] {
-            Some(a) if a.deck == deck && a.celula == celula && !a.reproducao.terminou() => {
-                a.reproducao.pausar(false);
-            }
-            _ => self.disparar(celula, window, cx),
+        if self
+            .ativo_em(celula)
+            .is_some_and(|a| !a.reproducao.terminou())
+            && let Some(a) = &mut self.no_ar[celula.0]
+        {
+            a.reproducao.pausar(false);
+        } else {
+            self.disparar(celula, window, cx);
         }
         cx.notify();
     }
 
     fn pausar(&mut self, cx: &mut Context<Self>) {
-        let deck = self.decks.atual().id;
         if let Some(celula) = self.celula_do_painel()
+            && self.ativo_em(celula).is_some()
             && let Some(a) = &mut self.no_ar[celula.0]
-            && a.deck == deck
-            && a.celula == celula
         {
             a.reproducao.pausar(true);
         }
@@ -641,7 +653,7 @@ impl Principal {
         let deck = self.decks.atual().id;
         let proximo = self.proximo[celula.0].as_mut().map(|(a, _)| a);
         for ativo in self.no_ar[celula.0].as_mut().into_iter().chain(proximo) {
-            if ativo.deck == deck && ativo.celula == celula {
+            if !ativo.solto && ativo.deck == deck && ativo.celula == celula {
                 ativo.reproducao.repetir(repetir);
             }
         }

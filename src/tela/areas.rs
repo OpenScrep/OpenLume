@@ -209,7 +209,7 @@ impl Principal {
             self.no_ar
                 .iter()
                 .flatten()
-                .any(|a| a.deck == deck && a.celula.1 == coluna)
+                .any(|a| !a.solto && a.deck == deck && a.celula.1 == coluna)
         });
         let composicao = div()
             .flex()
@@ -555,7 +555,8 @@ impl Principal {
             .min_w_0()
             .items_center()
             .gap_1()
-            .overflow_x_scroll();
+            .overflow_x_scroll()
+            .track_scroll(&self.rolagem_decks);
         let lista: Vec<(u64, SharedString)> = self
             .decks
             .lista()

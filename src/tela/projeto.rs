@@ -496,6 +496,7 @@ impl Principal {
         for deck in antigos {
             self.soltar_deck(deck, cx);
         }
+        self.mostrar_aba_do_deck();
         // Só o deck à vista é examinado já; os outros, ao serem abertos.
         self.completar_deck(window, cx);
         self.salvo = self.projeto_atual().xml();
