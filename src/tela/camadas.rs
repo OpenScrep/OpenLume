@@ -153,11 +153,24 @@ impl Principal {
     /// Põe o clipe no ar na camada dele, sem mexer nas outras. O anterior
     /// continua até o primeiro quadro do novo.
     pub(super) fn disparar(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
+        // A camada passa a ser deste disparo, e não de uma coluna anterior.
+        self.troca.largar(celula.0);
+        self.tocar_clipe(celula, window, cx);
+    }
+
+    /// O disparo em si, também o de uma coluna ou o que esperava o exame.
+    pub(super) fn tocar_clipe(
+        &mut self,
+        celula: Celula,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.atualizar_telas(window, cx);
         let limite = self.limite();
         let camada = celula.0;
         self.disparos[camada] += 1;
         let Some(clipe) = self.grade.ver(celula) else {
+            self.troca.largar(camada);
             return;
         };
         let Some(info) = clipe.info.clone() else {
@@ -187,29 +200,47 @@ impl Principal {
                 ));
                 self.sincronizar_fader_camada(window, cx);
             }
-            Err(erro) => self.avisar(erro, cx),
+            Err(erro) => {
+                self.troca.largar(camada);
+                self.avisar(erro, cx);
+            }
         }
         cx.notify();
     }
 
-    /// Dispara o clipe de cada camada na coluna e tira do ar a camada com o
-    /// espaço vazio. Camada com Ignore Column Trigger não muda.
+    /// Dispara o clipe de cada camada na coluna. A camada com o espaço vazio
+    /// sai do ar quando o primeiro desses clipes entra (na hora, se a coluna
+    /// está toda vazia). Camada com Ignore Column Trigger não muda.
     pub(super) fn disparar_coluna(
         &mut self,
         coluna: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for (celula, tem_clipe) in self.grade.coluna(coluna, &self.ignora_coluna) {
+        let alvos = self.grade.coluna(coluna, &self.ignora_coluna);
+        // O que ainda estava abrindo nessas camadas não entra mais.
+        for &((camada, _), _) in &alvos {
+            self.disparos[camada] += 1;
+            self.proximo[camada] = None;
+        }
+        for camada in self.troca.disparar(&alvos) {
+            self.tirar(camada, cx);
+        }
+        for (celula, tem_clipe) in alvos {
             if tem_clipe {
-                self.disparar(celula, window, cx);
-            } else {
-                self.ejetar(celula.0, cx);
+                self.tocar_clipe(celula, window, cx);
             }
         }
+        cx.notify();
     }
 
+    /// X da camada.
     pub(super) fn ejetar(&mut self, camada: usize, cx: &mut Context<Self>) {
+        self.troca.largar(camada);
+        self.tirar(camada, cx);
+    }
+
+    fn tirar(&mut self, camada: usize, cx: &mut Context<Self>) {
         self.disparos[camada] += 1;
         self.proximo[camada] = None;
         if self.no_ar[camada].take().is_some() {
@@ -436,6 +467,7 @@ impl Principal {
 
         // Clipes disparados: cada um entra quando o primeiro quadro chega.
         let mut entraram = Vec::new();
+        let mut saem = Vec::new();
         for camada in 0..CAMADAS {
             let Some((ativo, pedido)) = &mut self.proximo[camada] else {
                 continue;
@@ -452,12 +484,21 @@ impl Principal {
                         a
                     });
                     entraram.push((camada, pedido, espera));
+                    saem.extend(self.troca.entrou(camada));
                 }
                 Passo::Falhou(erro) => {
                     self.proximo[camada] = None;
+                    self.troca.largar(camada);
                     self.parou(erro, cx);
                 }
                 Passo::Nada => {}
+            }
+        }
+
+        // Saem na mesma publicação em que o clipe novo da coluna aparece.
+        for camada in saem {
+            if !self.ignora_coluna[camada] {
+                self.no_ar[camada] = None;
             }
         }
 

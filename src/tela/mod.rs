@@ -23,6 +23,7 @@ use gpui_kit::{
 };
 
 use crate::config::Config;
+use crate::motor::coluna::TrocaDeColuna;
 use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, Grade, listar_pasta};
 use crate::motor::mistura::Mescla;
 use crate::motor::projeto::{Projeto, e_composicao};
@@ -76,6 +77,8 @@ pub struct Principal {
     solo: Option<usize>,
     /// Ignore Column Trigger: o disparo de coluna não mexe na camada.
     ignora_coluna: [bool; CAMADAS],
+    /// Camadas que a última coluna ainda vai limpar.
+    troca: TrocaDeColuna,
     mistura: Mistura,
     selecionado: Option<Celula>,
     ocultas: [bool; CAMADAS],
@@ -188,6 +191,7 @@ impl Principal {
             mesclas: Default::default(),
             solo: None,
             ignora_coluna: [false; CAMADAS],
+            troca: Default::default(),
             mistura: Mistura::default(),
             selecionado: None,
             ocultas: [false; CAMADAS],
@@ -305,6 +309,7 @@ impl Principal {
         let com_miniatura = self.medicao.is_none();
         if tocar {
             self.disparos[camada] += 1;
+            self.troca.largar(camada);
         }
         let pedido = self.disparos[camada];
         cx.spawn_in(window, async move |principal, cx| {
@@ -384,6 +389,10 @@ impl Principal {
                     if p.cargas[camada][coluna] != carga {
                         return;
                     }
+                    // O clipe de uma coluna não abriu: nada a esperar dele.
+                    if resultado.is_err() && tocar && p.disparos[camada] == pedido {
+                        p.troca.largar(camada);
+                    }
                     let Some(clipe) = p.grade.ver_mut(celula) else {
                         return;
                     };
@@ -399,7 +408,7 @@ impl Principal {
                                 p.aviso = None;
                             }
                             if tocar && p.disparos[camada] == pedido {
-                                p.disparar(celula, window, cx);
+                                p.tocar_clipe(celula, window, cx);
                             }
                         }
                         Err(Erro::SemFfmpeg) => p.avisar(Erro::SemFfmpeg, cx),

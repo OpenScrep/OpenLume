@@ -2,6 +2,7 @@
 //! mapeamento do Advanced Output. Não conhece a interface.
 
 pub mod avancada;
+pub mod coluna;
 pub mod composicao;
 pub mod geometria;
 pub mod mapa;
