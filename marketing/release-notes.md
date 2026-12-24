@@ -90,12 +90,11 @@ Composições salvas pela 0.5.0 e pela 0.6.0 abrem com os clipes no Deck 1. As s
 
 ### Formatos e limites
 - Até 32 decks por composição.
-- Decks e arraste do nome foram conferidos só no Linux, em tela virtual.
 - **Desempenho:** com 3 vídeos 1080p num computador sem placa de vídeo, a saída cai para 4 a 8 quadros por segundo (medido em Linux, máquina virtual). Nesse caso, prefira 720p.
 - Testes de vídeo com material sintético, em máquinas virtuais sem placa de vídeo.
 - A fluidez pode ficar abaixo da do arquivo, principalmente sem placa de vídeo. Nos testes sem placa, esta interface ficou mais pesada que a versão anterior.
 - **Disparo do clipe:** pode levar mais que os 0,2 s planejados (cerca de 0,3 s nos testes sem placa de vídeo). Esta versão ainda não atende essa meta.
 - Em tela 1366×768 com escala de 150%, é preciso rolar a grade para ver a camada 1.
 - Não há áudio.
-- Windows: testes automáticos, três camadas 720p tocando juntas, mesclas, Solo, coluna com quadrado vazio, Ignore Column Trigger, salvar, fechar e reabrir a composição e abrir a janela Advanced Output, conferidos em máquina virtual (1024x768). **Não testado no Windows:** 1080p, uso completo (inclusive mapeamento com vídeo), a janela de abrir arquivo (**Ctrl+O**), vídeo indisponível e arrastar um `.olcomp`. **Não testado:** segunda tela, projetor real, GPU (placa de vídeo) e Wayland.
+- Windows: testes automáticos, três camadas 720p tocando juntas, mesclas, Solo, coluna com quadrado vazio, Ignore Column Trigger, troca de deck com vídeo no ar, menu **Deck**, mover, trocar e copiar clipe pelo nome, aviso de vídeo indisponível, salvar, fechar e reabrir a composição e abrir a janela Advanced Output, conferidos em máquina virtual (1024x768). **Não testado no Windows:** 1080p, uso completo (inclusive mapeamento com vídeo), a janela de abrir arquivo (**Ctrl+O**) e arrastar um `.olcomp`. **Não testado:** segunda tela, projetor real, GPU (placa de vídeo) e Wayland.
 - No Linux, o botão **Abrir vídeo** usa o `xdg-desktop-portal`, presente nos ambientes de trabalho comuns. Sem ele, arraste o arquivo ou use a linha de comando.
