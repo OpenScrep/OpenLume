@@ -83,9 +83,15 @@ try {
     $show = Join-Path (Resolve-Path $Out) 'show.olcomp'
     Set-Content $show 'SENTINELA'
     Teclas '^+s' '4d-salvar-como'
-    Teclas "$($show -replace '\.olcomp$',''){ENTER}" '4e-apos-enter'
-    if ((Get-Content $show -Raw).Trim() -eq 'SENTINELA') { Write-Host 'SOBRESCREVEU=nao'; Teclas '{ESC}' $null; Teclas '{ESC}' '4f-cancelado' }
-    else { Write-Host 'SOBRESCREVEU=sim' }
+    $sem = $show -replace '\.olcomp$',''
+    Teclas "$sem{ENTER}" '4e-apos-enter'
+    if ((Get-Content $show -Raw).Trim() -eq 'SENTINELA') { Write-Host 'SOBRESCREVEU_ANTES_DE_RESPONDER=nao' } else { Write-Host 'SOBRESCREVEU_ANTES_DE_RESPONDER=sim' }
+    Teclas '{ESC}' '4f-apos-esc'
+    if ((Get-Content $show -Raw).Trim() -eq 'SENTINELA') { Write-Host 'APOS_CANCELAR_INTACTO=sim' } else { Write-Host 'APOS_CANCELAR_INTACTO=nao' }
+    # Ctrl+N com clipe no ar deve pedir confirmação
+    Clique 298 305 '4g-no-ar'
+    Teclas '^n' '4h-nova'
+    Teclas '{ESC}' '4i-nova-cancelada'
     Clique 492 38 '5-menu-output'
     Clique 505 163 '6-advanced'
     if ([W]::Titulos([uint32]$p.Id) -contains 'Advanced Output') { Write-Host 'ADVANCED_OUTPUT=aberto' } else { Write-Host 'ADVANCED_OUTPUT=nao_aberto' }
