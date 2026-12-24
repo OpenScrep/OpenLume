@@ -1229,16 +1229,17 @@ impl Principal {
                  Ctrl+Shift+D: turns the output off. Delete: clears the selected clip.",
             ),
             (
-                "Output > Advanced: mapeamento por screens e slices, máscaras, warp pelos 4 \
-                 cantos e presets. Ainda não tem: Edge Blending e Black Level, warp em grade e \
-                 Bezier, Polygon Slices, máscaras por slice no Input Selection, Delay, screen \
-                 virtual como entrada de outra, NDI, Syphon/Spout, placas de captura, DMX, \
-                 guias, opções de vista e importação de arquivos do Resolume.",
-                "Output > Advanced: screens and slices mapping, masks, 4-corner warping and \
-                 presets. Not available yet: Edge Blending and Black Level, grid and Bezier \
-                 warping, Polygon Slices, per-slice masks in Input Selection, Delay, virtual \
-                 screen as input, NDI, Syphon/Spout, capture cards, DMX, guides, view options \
-                 and importing Resolume files.",
+                "Output > Advanced: mapeamento por screens e slices, máscaras, warp (cantos em \
+                 perspectiva e, em Edit Points, grade Linear ou Bezier) e presets. Ainda não tem: \
+                 Edge Blending e Black Level, Polygon Slices, máscaras por slice no Input \
+                 Selection, Delay, screen virtual como entrada de outra, NDI, Syphon/Spout, \
+                 placas de captura, DMX, guias, opções de vista e importação de arquivos do \
+                 Resolume.",
+                "Output > Advanced: screens and slices mapping, masks, warping (perspective \
+                 corners and, in Edit Points, a Linear or Bezier grid) and presets. Not available \
+                 yet: Edge Blending and Black Level, Polygon Slices, per-slice masks in Input \
+                 Selection, Delay, virtual screen as input, NDI, Syphon/Spout, capture cards, \
+                 DMX, guides, view options and importing Resolume files.",
             ),
             (
                 "O que aparece em cinza ainda não está disponível. O vídeo sai sem áudio.",

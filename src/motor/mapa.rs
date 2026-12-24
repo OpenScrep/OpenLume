@@ -11,6 +11,7 @@ use gpui_kit::RenderImage;
 
 use super::avancada::{Avancada, COMPOSICAO, Cor, Mascara, Screen, Slice};
 use super::geometria::{Caixa, Projecao, ponto};
+use super::warp::Warp;
 
 /// Índice de um pixel que fica preto.
 const PRETO: u32 = u32::MAX;
@@ -86,15 +87,40 @@ impl Tabela {
 
         for (camada, slice) in screen.slices.iter().enumerate() {
             tabela.curvas.push(curva(screen, slice));
-            let Some(volta) = Projecao::do_quadrado(&slice.saida.cantos).inversa() else {
+            let ida = Projecao::do_quadrado(&slice.saida.cantos);
+            let Some(volta) = ida.inversa() else {
                 continue;
             };
             let [e0, e1, _, e3] = slice.entrada.cantos;
             let (eu, ev) = (e1.menos(e0), e3.menos(e0));
+            // Pixel `i` mostra o ponto `(u, v)` do recorte de entrada.
+            let mut amostrar = |i: usize, mut u: f64, mut v: f64| {
+                if slice.flip_h {
+                    u = 1. - u;
+                }
+                if slice.flip_v {
+                    v = 1. - v;
+                }
+                let cx = e0.x + eu.x * u + ev.x * v;
+                let cy = e0.y + eu.y * u + ev.y * v;
+                let vx = (cx - sobra.x) / escala;
+                let vy = (cy - sobra.y) / escala;
+                if vx >= 0. && vy >= 0. && vx < vl && vy < va {
+                    tabela.indices[i] = vy as u32 * video.0 + vx as u32;
+                    tabela.camadas[i] = camada as u8;
+                } else if slice.fundo_preto {
+                    tabela.indices[i] = PRETO;
+                }
+            };
             // O sinal de w separa o lado visível do horizonte.
             let m = volta.0;
             let centro = slice.saida.limites().centro();
             let w_do_centro = m[6] * centro.x + m[7] * centro.y + m[8];
+            if !slice.warp.neutro() {
+                let w = [m[6], m[7], m[8], w_do_centro];
+                deformar(&slice.warp, &ida, &volta, w, (l, a), &mut amostrar);
+                continue;
+            }
             let (colunas, linhas) = faixas(slice.saida.limites(), l, a);
             for y in linhas {
                 let py = f64::from(y) + 0.5;
@@ -104,28 +130,12 @@ impl Tabela {
                     if w * w_do_centro <= 0. {
                         continue;
                     }
-                    let mut u = (m[0] * px + m[1] * py + m[2]) / w;
-                    let mut v = (m[3] * px + m[4] * py + m[5]) / w;
+                    let u = (m[0] * px + m[1] * py + m[2]) / w;
+                    let v = (m[3] * px + m[4] * py + m[5]) / w;
                     if !(0. ..1.).contains(&u) || !(0. ..1.).contains(&v) {
                         continue;
                     }
-                    if slice.flip_h {
-                        u = 1. - u;
-                    }
-                    if slice.flip_v {
-                        v = 1. - v;
-                    }
-                    let cx = e0.x + eu.x * u + ev.x * v;
-                    let cy = e0.y + eu.y * u + ev.y * v;
-                    let vx = (cx - sobra.x) / escala;
-                    let vy = (cy - sobra.y) / escala;
-                    let i = y as usize * l as usize + x as usize;
-                    if vx >= 0. && vy >= 0. && vx < vl && vy < va {
-                        tabela.indices[i] = vy as u32 * video.0 + vx as u32;
-                        tabela.camadas[i] = camada as u8;
-                    } else if slice.fundo_preto {
-                        tabela.indices[i] = PRETO;
-                    }
+                    amostrar(y as usize * l as usize + x as usize, u, v);
                 }
             }
         }
@@ -194,6 +204,72 @@ impl Tabela {
                     ]
                 }
             };
+        }
+    }
+}
+
+/// Slice com warp: a grade vira triângulos e cada pixel dentro de um deles
+/// descobre de que ponto `(s, t)` da slice ele veio. `w` é a terceira linha da
+/// volta da perspectiva e o valor dela no centro da slice.
+fn deformar(
+    warp: &Warp,
+    ida: &Projecao,
+    volta: &Projecao,
+    w: [f64; 4],
+    (l, a): (u32, u32),
+    amostrar: &mut impl FnMut(usize, f64, f64),
+) {
+    let (px, py) = warp.passos();
+    let (nx, ny) = (px * (warp.colunas - 1), py * (warp.linhas - 1));
+    // Cada vértice: origem na slice, destino no quadrado e destino na screen.
+    let mut vertices = Vec::with_capacity((nx + 1) * (ny + 1));
+    for j in 0..=ny {
+        let t = j as f64 / ny as f64;
+        for i in 0..=nx {
+            let s = i as f64 / nx as f64;
+            let q = warp.em(s, t);
+            vertices.push((ponto(s, t), q, ida.aplicar(q).unwrap_or_default()));
+        }
+    }
+    for j in 0..ny {
+        for i in 0..nx {
+            let k = j * (nx + 1) + i;
+            for tri in [[k, k + 1, k + nx + 2], [k, k + nx + 2, k + nx + 1]] {
+                let [a0, b0, c0] = tri.map(|k| vertices[k]);
+                let (eb, ec) = (b0.1.menos(a0.1), c0.1.menos(a0.1));
+                let area = eb.x * ec.y - eb.y * ec.x;
+                if area.abs() < 1e-14 {
+                    continue;
+                }
+                let caixa = Caixa::de(&[a0.2, b0.2, c0.2]);
+                let (colunas, linhas) = faixas(caixa, l, a);
+                for y in linhas {
+                    let cy = f64::from(y) + 0.5;
+                    for x in colunas.clone() {
+                        let cx = f64::from(x) + 0.5;
+                        if (w[0] * cx + w[1] * cy + w[2]) * w[3] <= 0. {
+                            continue;
+                        }
+                        let Some(q) = volta.aplicar(ponto(cx, cy)) else {
+                            continue;
+                        };
+                        let d = q.menos(a0.1);
+                        let beta = (d.x * ec.y - d.y * ec.x) / area;
+                        let gama = (eb.x * d.y - eb.y * d.x) / area;
+                        // Folga para não abrir frestas entre triângulos vizinhos.
+                        if beta < -1e-9 || gama < -1e-9 || beta + gama > 1. + 1e-9 {
+                            continue;
+                        }
+                        let (sb, sc) = (b0.0.menos(a0.0), c0.0.menos(a0.0));
+                        let s = a0.0.x + sb.x * beta + sc.x * gama;
+                        let t = a0.0.y + sb.y * beta + sc.y * gama;
+                        // A borda direita e a de baixo ficam um nada para dentro.
+                        let dentro = 1. - 1e-9;
+                        let i = y as usize * l as usize + x as usize;
+                        amostrar(i, s.clamp(0., dentro), t.clamp(0., dentro));
+                    }
+                }
+            }
         }
     }
 }
@@ -519,6 +595,7 @@ mod testes {
     use super::*;
     use crate::motor::avancada::{FormaPronta, Modificador, modificar};
     use crate::motor::geometria::Forma;
+    use crate::motor::warp::ModoWarp;
 
     /// Vídeo 4x2 em que cada pixel tem o próprio número no azul.
     fn video() -> Vec<u8> {
@@ -578,6 +655,35 @@ mod testes {
         let t = Tabela::nova(&s, (1920, 1080));
         assert_eq!(t.indices[0], PRETO);
         assert_ne!(t.indices[12], PRETO);
+    }
+
+    #[test]
+    fn warp_neutro_usa_o_caminho_antigo_e_grade_deforma() {
+        let mut s = pequena();
+        s.redimensionar(64, 64);
+        let base = Tabela::nova(&s, (1920, 1080));
+        s.slices[0].warp = Warp::reto(ModoWarp::Bezier, 3, 3);
+        assert!(Tabela::nova(&s, (1920, 1080)).indices == base.indices);
+        // Um nada fora da grade reta já passa pelos triângulos: mesma imagem,
+        // sem frestas.
+        s.slices[0].warp.pontos[4].x += 2e-9;
+        let quase = Tabela::nova(&s, (1920, 1080));
+        // Nos limites exatos entre dois pixels o arredondamento pode trocar o
+        // vizinho; mais que isso seria erro.
+        for (&a, &b) in quase.indices.iter().zip(&base.indices) {
+            assert!(a != PRETO && b != PRETO);
+            assert!((a % 1920).abs_diff(b % 1920) <= 1 && (a / 1920).abs_diff(b / 1920) <= 1);
+        }
+        // O meio da grade vai para a direita: o pixel do meio mostra um ponto
+        // mais à esquerda do vídeo.
+        s.slices[0].warp.pontos[4].x = 0.75;
+        let t = Tabela::nova(&s, (1920, 1080));
+        let x = |t: &Tabela| t.indices[32 * 64 + 32] % 1920;
+        assert!(x(&t) + 300 < x(&base), "{} {}", x(&t), x(&base));
+        assert!(t.indices.iter().all(|&i| i != PRETO));
+        // Borda puxada para dentro fica preta.
+        s.slices[0].warp.pontos[0] = ponto(0.3, 0.3);
+        assert_eq!(Tabela::nova(&s, (1920, 1080)).indices[65], PRETO);
     }
 
     #[test]
@@ -657,6 +763,10 @@ mod testes {
         medir(&s, "warp 1080p");
         s.cor.brilho = 10.;
         medir(&s, "warp 1080p + cor");
+        s.cor.brilho = 0.;
+        s.slices[0].warp = Warp::reto(ModoWarp::Bezier, 5, 5);
+        s.slices[0].warp.pontos[12] = ponto(0.6, 0.55);
+        medir(&s, "bezier 5x5 1080p");
     }
 
     #[test]

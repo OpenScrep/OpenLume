@@ -44,9 +44,9 @@ O pacote **não inclui o ffmpeg**: instale-o (passo abaixo), senão o app abre m
 **Camadas somadas:** os vídeos das três camadas tocam juntos, de baixo (Layer 1) para cima; disparar um clipe só troca o da camada dele. Somar vídeos pesa no processador: em máquina fraca, use 720p. O que aparece em cinza ainda não está disponível.
 
 ### 5. Advanced Output (mapeamento)
-Abra **Output > Advanced** para mapear a imagem: screens, slices, máscaras, warp pelos 4 cantos, test card e presets. Projetor desconectado suspende a saída e ela volta ao reconectar; depois de **Ctrl+Shift+D**, só religa quando você pedir.
+Abra **Output > Advanced** para mapear a imagem: screens, slices, máscaras, warp (4 cantos em perspectiva, grade Linear ou Bezier), test card e presets. Projetor desconectado suspende a saída e ela volta ao reconectar; depois de **Ctrl+Shift+D**, só religa quando você pedir.
 
-**Ficou de fora:** Edge Blending e Black Level, warp em grade e Bezier, Polygon Slices, máscaras por slice no Input Selection, Delay, screen virtual como entrada de outra, NDI, Syphon/Spout, placas de captura, DMX, Input/Output Guides, opções de vista e importação de arquivos de outros programas.
+**Ficou de fora:** Edge Blending e Black Level, Polygon Slices, máscaras por slice no Input Selection, Delay, screen virtual como entrada de outra, NDI, Syphon/Spout, placas de captura, DMX, Input/Output Guides, opções de vista e importação de arquivos de outros programas.
 
 No Linux, muitos ambientes usam Alt+arrastar para mover a janela; para duplicar, use **Ctrl+D**.
 

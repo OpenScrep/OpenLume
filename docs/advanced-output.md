@@ -9,7 +9,7 @@ A implementação é própria e foi feita a partir das páginas públicas de aju
 1. **Output > Advanced**. Sem configuração anterior há uma screen com uma slice de área inteira. Em tela que não é 16:9, a slice nova ocupa a área 16:9 centralizada (a imagem não deforma; **Whole Area** estica até as bordas).
 2. Em **Device** (ou botão direito na screen), escolha o monitor. Cada monitor aceita uma screen; a anterior volta para **Virtual**.
 3. Na aba **Input Selection**, escolha que pedaço do vídeo cada slice mostra.
-4. Na aba **Output Transformation**, use **Transform** (mover, redimensionar, girar) ou **Edit Points** (os 4 cantos, em perspectiva).
+4. Na aba **Output Transformation**, use **Transform** (mover, redimensionar, girar) ou **Edit Points** (os 4 cantos, em perspectiva, e a grade de warp).
 5. **Test Card** (também em Output > Show Test Card) mostra grade, diagonais, nome e tamanho da screen, passando pelo mapeamento.
 6. **Preset > Save As** guarda a configuração. A última usada volta ao abrir o programa.
 
@@ -21,6 +21,16 @@ A implementação é própria e foi feita a partir das páginas públicas de aju
 - **Máscaras** (por screen, na saída): Rectangle, Triangle, Circle, Freeform e **Invert**. Sem Invert, aparece só o que está dentro da máscara; com Invert, a máscara fura a imagem. Em Edit Points, dois cliques criam ou removem um ponto. No Freeform, clique para marcar os pontos e aperte Enter.
 - **Botão direito na slice:** Center X, Center Y, Mirror X, Mirror Y, Left Half, Right Half, Bottom Half, Top Half, Whole Area, Bring Forwards, Bring Backwards, Duplicate, Match Output Shape.
 - **Campos numéricos** aceitam conta, como `1920/3`.
+
+## Warp (Edit Points, na saída)
+
+Com uma slice selecionada há três tipos de ponto:
+
+- **Cantos grandes:** perspectiva. A grade acompanha.
+- **Pontos menores:** grade de warp, sem ajuste de perspectiva. Começa em 2×2, logo por dentro dos cantos (o recuo é só do desenho). Em **Points X** e **Points Y** escolha de 2 a 9 pontos por direção; o formato atual é mantido o mais perto possível.
+- **Alças** (só em **Bezier**): duas por ponto, uma por direção; o outro lado é o espelho.
+
+Arraste com o mouse ou use as setas; Shift+clique ou laço seleciona vários pontos (o laço não pega alças). **Reset Warp** volta à grade reta sem mexer nos cantos. O warp fica salvo no preset. Presets da 0.7.0 continuam abrindo; um preset com warp não abre na 0.7.0.
 
 A ordem da lista é a ordem de desenho: a última slice fica na frente.
 
@@ -54,7 +64,6 @@ No Linux, muitos ambientes usam **Alt+arrastar** para mover a janela; nesse caso
 ## O que ficou de fora
 
 - Edge Blending e Black Level.
-- Warp em grade (Linear) e modo Bezier.
 - Polygon Slices.
 - Máscaras por slice no Input Selection.
 - Delay.

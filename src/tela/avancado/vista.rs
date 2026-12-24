@@ -17,10 +17,11 @@ use super::super::tema::*;
 use super::presets::listar;
 use super::{
     Aba, Arrasto, BRACO, Campo, Editor, Item, Menu, Modo, Opcao, Pergunta, alcas, forma_de, opcao,
-    rotulo_do_monitor,
+    rotulo_do_monitor, slice_com_warp,
 };
 use crate::motor::avancada::{Avancada, FormaPronta, Modificador, Slice, area_da_composicao};
-use crate::motor::geometria::{Ponto, caixa_girada, dentro, ponto};
+use crate::motor::geometria::{Ponto, Projecao, caixa_girada, dentro, ponto};
+use crate::motor::warp::{ModoWarp, Warp};
 
 /// Botão liga/desliga de uma slice: rótulo, estado e o que troca.
 type Chave = (&'static str, bool, fn(&mut Slice));
@@ -179,8 +180,8 @@ struct Desenho {
     area_da_imagem: Bounds<Pixels>,
     imagem: Option<Arc<RenderImage>>,
     tracos: Vec<Traco>,
-    /// Alças e pontos: posição e se está escolhido.
-    alcas: Vec<(Point<Pixels>, bool)>,
+    /// Alças e pontos: posição, se está escolhido e o lado do quadrado.
+    alcas: Vec<(Point<Pixels>, bool, f32)>,
 }
 
 fn contorno(window: &mut Window, pontos: &[Point<Pixels>], largura: f32, cor: u32, fechado: bool) {
@@ -253,8 +254,8 @@ fn pintar(area: Bounds<Pixels>, desenho: Desenho, window: &mut Window, cx: &mut 
             texto(window, cx, canto + point(px(4.), px(2.)), nome, traco.cor);
         }
     }
-    for (p, escolhida) in desenho.alcas {
-        let lado = px(8.);
+    for (p, escolhida, lado) in desenho.alcas {
+        let lado = px(lado);
         let quadrado = Bounds::new(p - point(lado * 0.5, lado * 0.5), size(lado, lado));
         window.paint_quad(fill(quadrado, rgb(if escolhida { AR } else { TEXTO })));
     }
@@ -318,17 +319,43 @@ impl Editor {
             && let Some((pontos, giro)) = forma_de(config, item, self.aba)
         {
             if self.modo == Modo::Pontos {
-                quadrados.extend(
-                    pontos
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &p)| (na_janela(p), self.pontos.contains(&i))),
-                );
+                let exibidos = self.exibidos(config, item, escala);
+                let warp = slice_com_warp(config, item, self.aba);
+                let total = warp.map_or(0, |s| s.warp.pontos.len());
+                if let Some(slice) = warp {
+                    let projecao = Projecao::do_quadrado(&slice.saida.cantos);
+                    tracos.extend(slice.warp.grade(&projecao).into_iter().map(|linha| Traco {
+                        pontos: linha.into_iter().map(na_janela).collect(),
+                        cor: AR,
+                        largura: 1.,
+                        fechado: false,
+                        nome: None,
+                    }));
+                    // Um traço liga cada alça ao seu ponto.
+                    for (k, par) in exibidos[4 + total..].chunks(2).enumerate() {
+                        tracos.extend(par.iter().map(|&alca| Traco {
+                            pontos: vec![na_janela(exibidos[4 + k]), na_janela(alca)],
+                            cor: SECUNDARIO,
+                            largura: 1.,
+                            fechado: false,
+                            nome: None,
+                        }));
+                    }
+                }
+                quadrados.extend(exibidos.iter().enumerate().map(|(i, &p)| {
+                    let lado = match warp {
+                        Some(_) if i >= 4 + total => 6.,
+                        Some(_) if i >= 4 => 8.,
+                        Some(_) => 11.,
+                        None => 8.,
+                    };
+                    (na_janela(p), self.pontos.contains(&i), lado)
+                }));
             } else {
                 quadrados.extend(
                     alcas(&pontos, giro)
                         .into_iter()
-                        .map(|(_, p)| (na_janela(p), false)),
+                        .map(|(_, p)| (na_janela(p), false, 8.)),
                 );
                 let caixa = caixa_girada(&pontos, giro);
                 let topo = |d: f64| {
@@ -344,7 +371,7 @@ impl Editor {
                     fechado: false,
                     nome: None,
                 });
-                quadrados.push((na_janela(braco), true));
+                quadrados.push((na_janela(braco), true, 8.));
             }
         }
         if let Some(pontos) = &self.desenhando {
@@ -360,7 +387,7 @@ impl Editor {
                 fechado: false,
                 nome: None,
             });
-            quadrados.extend(pontos.iter().map(|&p| (na_janela(p), false)));
+            quadrados.extend(pontos.iter().map(|&p| (na_janela(p), false, 8.)));
         }
         if let Some(Arrasto::Laco { inicio, fim, .. }) = &self.arrasto {
             tracos.push(Traco {
@@ -731,6 +758,36 @@ impl Editor {
                             painel = painel.child(self.campo(rotulo, c));
                         }
                         let slice = &config.screens[s].slices[i];
+                        if self.modo == Modo::Pontos {
+                            let bezier = slice.warp.modo == ModoWarp::Bezier;
+                            painel = painel.child(titulo("Warping".into()));
+                            for (rotulo, ligado, modo) in [
+                                ("Linear", !bezier, ModoWarp::Linear),
+                                ("Bezier", bezier, ModoWarp::Bezier),
+                            ] {
+                                painel = painel.child(marcavel(rotulo, rotulo, ligado).on_click(
+                                    cx.listener(move |e, _, _, cx| {
+                                        e.mudar_warp(s, i, |x| x.warp.modo = modo, cx)
+                                    }),
+                                ));
+                            }
+                            painel = painel
+                                .child(self.campo("Points X", Campo::Colunas))
+                                .child(self.campo("Points Y", Campo::Linhas))
+                                .child(botao("reset-warp", "Reset Warp").on_click(cx.listener(
+                                    move |e, _, _, cx| {
+                                        e.mudar_warp(
+                                            s,
+                                            i,
+                                            |x| {
+                                                let w = &x.warp;
+                                                x.warp = Warp::reto(w.modo, w.colunas, w.linhas);
+                                            },
+                                            cx,
+                                        )
+                                    },
+                                )));
+                        }
                         let chaves: [Chave; 4] = [
                             ("Flip Horizontal", slice.flip_h, |x| x.flip_h = !x.flip_h),
                             ("Flip Vertical", slice.flip_v, |x| x.flip_v = !x.flip_v),

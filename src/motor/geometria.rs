@@ -243,7 +243,6 @@ impl Projecao {
         (det.abs() > 1e-9).then(|| Projecao(m.map(|v| v / det)))
     }
 
-    #[cfg(test)]
     /// `None` atrás do horizonte.
     pub fn aplicar(&self, p: Ponto) -> Option<Ponto> {
         let m = &self.0;

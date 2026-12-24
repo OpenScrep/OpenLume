@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use super::geometria::{Forma, Ponto, ponto};
+use super::warp::{Alcas, MAX_GRADE, MIN_GRADE, ModoWarp, Warp};
 
 /// Tamanho da composição em que o Input Selection é medido.
 pub const COMPOSICAO: (u32, u32) = (1920, 1080);
@@ -46,6 +47,7 @@ pub struct Slice {
     pub cor: Cor,
     pub chave: bool,
     pub fundo_preto: bool,
+    pub warp: Warp,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -182,6 +184,7 @@ impl Screen {
             cor: Cor::default(),
             chave: false,
             fundo_preto: false,
+            warp: Warp::default(),
         });
         Some(self.slices.len() - 1)
     }
@@ -221,7 +224,7 @@ impl Screen {
             && matches!(self.slices.as_slice(), [s]
                 if s.entrada.cantos == Forma::retangulo(0., 0., cl, ca).cantos
                     && s.saida.cantos == area_da_composicao(l, a).cantos
-                    && !s.flip_h && !s.flip_v && !s.chave && s.cor == Cor::default())
+                    && s.warp.neutro() && !s.flip_h && !s.flip_v && !s.chave && s.cor == Cor::default())
     }
 }
 
@@ -364,6 +367,23 @@ impl Avancada {
                         lista(&forma.cantos)
                     );
                 }
+                // Sem warp nada é gravado: o arquivo continua como o da 0.7.0.
+                let w = &f.warp;
+                if *w != Warp::default() {
+                    let modo = match w.modo {
+                        ModoWarp::Linear => "linear",
+                        ModoWarp::Bezier => "bezier",
+                    };
+                    let alcas: Vec<Ponto> = w.alcas.iter().flat_map(|a| [a.h, a.v]).collect();
+                    let _ = writeln!(
+                        t,
+                        "      <Warp mode=\"{modo}\" columns=\"{}\" rows=\"{}\" points=\"{}\" handles=\"{}\"/>",
+                        w.colunas,
+                        w.linhas,
+                        lista(&w.pontos),
+                        lista(&alcas)
+                    );
+                }
                 t.push_str("    </Slice>\n");
             }
             for m in &s.mascaras {
@@ -444,6 +464,7 @@ impl Avancada {
                         cor: marca.cor()?,
                         chave: marca.logico("isKey")?,
                         fundo_preto: marca.logico("blackBg")?,
+                        warp: Warp::default(),
                     };
                     slice = Some((nova, [false; 2]));
                 }
@@ -458,6 +479,10 @@ impl Avancada {
                     } else {
                         (s.saida, lidas[1]) = (forma, true);
                     }
+                }
+                ("Warp", false) => {
+                    let (s, _) = slice.as_mut()?;
+                    s.warp = marca.warp()?;
                 }
                 ("Slice", true) => {
                     let (s, lidas) = slice.take()?;
@@ -539,9 +564,41 @@ impl Marca {
         })
     }
 
+    fn warp(&self) -> Option<Warp> {
+        let lado = |nome| {
+            let n: usize = self.ler(nome)?.parse().ok()?;
+            (MIN_GRADE..=MAX_GRADE).contains(&n).then_some(n)
+        };
+        let modo = match self.ler("mode")? {
+            "linear" => ModoWarp::Linear,
+            "bezier" => ModoWarp::Bezier,
+            _ => return None,
+        };
+        let (colunas, linhas) = (lado("columns")?, lado("rows")?);
+        let pontos = self.pontos()?;
+        let alcas = self.lista("handles")?;
+        let total = colunas * linhas;
+        (pontos.len() == total && alcas.len() == 2 * total).then(|| Warp {
+            modo,
+            colunas,
+            linhas,
+            pontos,
+            alcas: alcas
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[h, v]| Alcas { h, v })
+                .collect(),
+        })
+    }
+
     fn pontos(&self) -> Option<Vec<Ponto>> {
+        self.lista("points")
+    }
+
+    fn lista(&self, nome: &str) -> Option<Vec<Ponto>> {
         let pontos: Vec<Ponto> = self
-            .ler("points")?
+            .ler(nome)?
             .split_whitespace()
             .take(MAX_PONTOS + 1)
             .map(|p| {
@@ -721,5 +778,26 @@ mod testes {
         assert_eq!(f.caixa().y, 200.);
         modificar(&mut f, Modificador::MetadeDireita, (1000., 500.));
         assert_eq!((f.caixa().x, f.caixa().l, f.caixa().a), (500., 500., 500.));
+    }
+
+    #[test]
+    fn warp_salva_carrega_e_preset_antigo_abre_sem_warp() {
+        let mut config = Avancada::default();
+        let antigo = config.xml();
+        assert!(!antigo.contains("Warp"));
+        let w = &mut config.screens[0].slices[0].warp;
+        *w = Warp::reto(ModoWarp::Bezier, 4, 3);
+        w.pontos[5] = ponto(0.4, 0.61);
+        w.alcas[0].h.y = -0.125;
+        assert!(!config.screens[0].neutra());
+        let novo = config.xml();
+        assert_eq!(Avancada::de_xml(&novo), Some(config));
+        assert_eq!(Avancada::de_xml(&antigo), Some(Avancada::default()));
+        for ruim in [
+            novo.replace("columns=\"4\"", "columns=\"5\""),
+            novo.replace("mode=\"bezier\"", "mode=\"x\""),
+        ] {
+            assert_eq!(Avancada::de_xml(&ruim), None);
+        }
     }
 }

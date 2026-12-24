@@ -16,17 +16,20 @@ use gpui_kit::{
 use super::Principal;
 use crate::motor::avancada::{
     Avancada, COMPOSICAO, FormaPronta, MAX_MASCARAS, MAX_PONTOS, MAX_SLICES, Mascara, Modificador,
-    Monitor, Screen, modificar, proximo_nome,
+    Monitor, Screen, Slice, modificar, proximo_nome,
 };
 use crate::motor::geometria::{
     Caixa, Forma, Ponto, ajustar_caixa, aresta_proxima, caixa_girada, calcular, dentro, encaixe,
     ponto,
 };
+use crate::motor::warp::{MAX_GRADE, mover_pontos, pontos_de_edicao};
 
 /// Distância, em pixels da janela, para pegar uma alça ou um ponto.
 const ALCANCE: f64 = 9.;
 /// Distância, em pixels da janela, em que o encaixe puxa.
 const IMA: f64 = 8.;
+/// Recuo, em pixels da janela, dos pontos da grade que caem sob um canto.
+const RECUO: f64 = 16.;
 /// Quanto a alça de rotação fica acima da forma, em pixels da janela.
 const BRACO: f64 = 24.;
 const HISTORICO: usize = 100;
@@ -65,9 +68,11 @@ pub(super) enum Campo {
     Vermelho,
     Verde,
     Azul,
+    Colunas,
+    Linhas,
 }
 
-const CAMPOS: [Campo; 13] = [
+const CAMPOS: [Campo; 15] = [
     Campo::X,
     Campo::Y,
     Campo::L,
@@ -81,6 +86,8 @@ const CAMPOS: [Campo; 13] = [
     Campo::Vermelho,
     Campo::Verde,
     Campo::Azul,
+    Campo::Colunas,
+    Campo::Linhas,
 ];
 
 /// A quem um número digitado se aplica.
@@ -247,6 +254,42 @@ fn definir_forma(config: &mut Avancada, item: Item, aba: Aba, pontos: &[Ponto], 
                 m.giro = giro;
             }
         }
+    }
+}
+
+/// A slice cujo warp o modo Edit Points mostra: só na saída.
+fn slice_com_warp(config: &Avancada, item: Item, aba: Aba) -> Option<&Slice> {
+    match item {
+        Item::Slice(s, i) if aba == Aba::Saida => config.screens.get(s)?.slices.get(i),
+        _ => None,
+    }
+}
+
+/// O que o modo Edit Points edita: numa slice da saída, cantos, grade e alças;
+/// no resto, os próprios pontos da forma.
+fn editaveis(config: &Avancada, item: Item, aba: Aba) -> Vec<Ponto> {
+    match slice_com_warp(config, item, aba) {
+        Some(slice) => pontos_de_edicao(&slice.saida.cantos, &slice.warp),
+        None => forma_de(config, item, aba).map_or_else(Vec::new, |f| f.0),
+    }
+}
+
+fn mover_escolhidos(config: &mut Avancada, item: Item, aba: Aba, escolhidos: &[usize], d: Ponto) {
+    if let Item::Slice(s, i) = item
+        && aba == Aba::Saida
+    {
+        if let Some(slice) = config.screens.get_mut(s).and_then(|s| s.slices.get_mut(i)) {
+            mover_pontos(&mut slice.saida.cantos, &mut slice.warp, escolhidos, d);
+        }
+        return;
+    }
+    if let Some((mut pontos, giro)) = forma_de(config, item, aba) {
+        for &i in escolhidos {
+            if let Some(q) = pontos.get_mut(i) {
+                *q = q.mais(d);
+            }
+        }
+        definir_forma(config, item, aba, &pontos, giro);
     }
 }
 
@@ -542,8 +585,7 @@ impl Editor {
         });
         let total = self
             .unico()
-            .and_then(|i| forma_de(&config, i, self.aba))
-            .map_or(0, |f| f.0.len());
+            .map_or(0, |i| editaveis(&config, i, self.aba).len());
         self.pontos.retain(|&p| p < total);
     }
 
@@ -652,6 +694,30 @@ impl Editor {
         cx.notify();
     }
 
+    /// Onde cada ponto editável aparece, em pixels da screen. Os pontos da
+    /// grade que caem nos quatro cantos recuam para dentro, para não ficarem
+    /// escondidos sob os cantos de perspectiva.
+    fn exibidos(&self, config: &Avancada, item: Item, escala: f64) -> Vec<Ponto> {
+        let mut pontos = editaveis(config, item, self.aba);
+        let Some(slice) = slice_com_warp(config, item, self.aba) else {
+            return pontos;
+        };
+        let (c, l) = (slice.warp.colunas, slice.warp.linhas);
+        let quinas = [0, c - 1, c * l - 1, c * (l - 1)].map(|k| 4 + k);
+        let meio = quinas.iter().fold(Ponto::default(), |m, &k| {
+            m.mais(ponto(pontos[k].x / 4., pontos[k].y / 4.))
+        });
+        for k in quinas {
+            let d = meio.menos(pontos[k]);
+            let n = d.x.hypot(d.y);
+            if n > 0. {
+                let f = (RECUO / escala).min(n / 2.) / n;
+                pontos[k] = pontos[k].mais(ponto(d.x * f, d.y * f));
+            }
+        }
+        pontos
+    }
+
     /// Itens desenhados no palco, do de cima para o de baixo.
     fn visiveis(&self, config: &Avancada) -> Vec<Item> {
         let mut itens = Vec::new();
@@ -727,7 +793,14 @@ impl Editor {
             && let Some((pontos, giro)) = forma_de(&config, item, self.aba)
         {
             if self.modo == Modo::Pontos {
-                let perto = pontos.iter().position(|q| q.distancia(p) <= alcance);
+                let perto = self
+                    .exibidos(&config, item, escala)
+                    .iter()
+                    .map(|q| q.distancia(p))
+                    .enumerate()
+                    .filter(|(_, d)| *d <= alcance)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(i, _)| i);
                 if let Item::Mascara(..) = item
                     && cliques == 2
                 {
@@ -981,9 +1054,7 @@ impl Editor {
                 }
                 let (base, inicio) = (base.clone(), *inicio);
                 let Some(item) = self.unico() else { return };
-                let Some((mut pontos, giro)) = forma_de(&base, item, aba) else {
-                    return;
-                };
+                let pontos = editaveis(&base, item, aba);
                 let mut d = p.menos(inicio);
                 if d.x.hypot(d.y) * escala < 2. {
                     self.usar(base, cx);
@@ -1001,13 +1072,8 @@ impl Editor {
                     d.x += encaixe(&[alvo.x], &xs, ima);
                     d.y += encaixe(&[alvo.y], &ys, ima);
                 }
-                for &i in &self.pontos {
-                    if let Some(q) = pontos.get_mut(i) {
-                        *q = q.mais(d);
-                    }
-                }
                 let mut nova = (*base).clone();
-                definir_forma(&mut nova, item, aba, &pontos, giro);
+                mover_escolhidos(&mut nova, item, aba, &self.pontos, d);
                 self.usar(Arc::new(nova), cx);
             }
         }
@@ -1043,12 +1109,16 @@ impl Editor {
                 if area.l > 0. || area.a > 0. {
                     if self.modo == Modo::Pontos
                         && let Some(item) = self.unico()
-                        && let Some((pontos, _)) = forma_de(&config, item, self.aba)
+                        && forma_de(&config, item, self.aba).is_some()
                     {
                         if !somar {
                             self.pontos.clear();
                         }
-                        for (i, q) in pontos.iter().enumerate() {
+                        // As alças Bezier não entram no laço.
+                        let sem_alcas = slice_com_warp(&config, item, self.aba)
+                            .map_or(MAX_PONTOS, |s| 4 + s.warp.pontos.len());
+                        let pontos = editaveis(&config, item, self.aba);
+                        for (i, q) in pontos.iter().enumerate().take(sem_alcas) {
                             if na_area(q) && !self.pontos.contains(&i) {
                                 self.pontos.push(i);
                             }
@@ -1254,17 +1324,24 @@ impl Editor {
         let unico = self.unico();
         let em_pontos = self.modo == Modo::Pontos && !pontos.is_empty();
         self.alterar(cx, |c| match unico {
-            Some(item) if em_pontos => {
-                if let Some((mut forma, giro)) = forma_de(c, item, aba) {
-                    for i in pontos {
-                        if let Some(q) = forma.get_mut(i) {
-                            *q = q.mais(d);
-                        }
-                    }
-                    definir_forma(c, item, aba, &forma, giro);
-                }
-            }
+            Some(item) if em_pontos => mover_escolhidos(c, item, aba, &pontos, d),
             _ => mover_itens(c, &itens, aba, d),
+        });
+    }
+
+    fn mudar_warp(
+        &mut self,
+        s: usize,
+        i: usize,
+        mudanca: impl FnOnce(&mut Slice),
+        cx: &mut Context<Self>,
+    ) {
+        // Os índices dos pontos escolhidos mudam de sentido com a grade.
+        self.pontos.clear();
+        self.alterar(cx, |c| {
+            if let Some(x) = c.screens.get_mut(s).and_then(|s| s.slices.get_mut(i)) {
+                mudanca(x);
+            }
         });
     }
 
@@ -1440,6 +1517,14 @@ impl Editor {
                     _ => cor(&screen.cor),
                 }
             }
+            Alvo::Item(item) if matches!(campo, Campo::Colunas | Campo::Linhas) => {
+                let warp = &slice_com_warp(config, item, aba)?.warp;
+                Some(if campo == Campo::Colunas {
+                    warp.colunas as f64
+                } else {
+                    warp.linhas as f64
+                })
+            }
             Alvo::Item(item) => {
                 let (pontos, giro) = forma_de(config, item, aba)?;
                 let caixa = caixa_girada(&pontos, giro);
@@ -1487,6 +1572,20 @@ impl Editor {
                     }
                     Campo::Opacidade => screen.opacidade = v.clamp(0., 100.),
                     _ => cor(&mut screen.cor),
+                }
+            }
+            Alvo::Item(item @ Item::Slice(s, i))
+                if matches!(campo, Campo::Colunas | Campo::Linhas) =>
+            {
+                if slice_com_warp(config, item, aba).is_none() {
+                    return;
+                }
+                let warp = &mut config.screens[s].slices[i].warp;
+                let n = v.round().clamp(0., MAX_GRADE as f64) as usize;
+                if campo == Campo::Colunas {
+                    warp.dividir(n, warp.linhas);
+                } else {
+                    warp.dividir(warp.colunas, n);
                 }
             }
             Alvo::Item(item) => {
@@ -1544,6 +1643,9 @@ impl Editor {
             Some(v) => {
                 c.mostrado = texto;
                 self.aviso = None;
+                if matches!(campo, Campo::Colunas | Campo::Linhas) {
+                    self.pontos.clear();
+                }
                 self.alterar(cx, |config| {
                     Self::definir_valor(config, alvo, aba, campo, v)
                 });

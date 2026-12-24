@@ -2,7 +2,7 @@
 
 O projeto está em fase inicial.
 
-Hoje o aplicativo tem a primeira entrega da interface: grade de clipes (3 camadas por 8 colunas), monitores, opacidade, play/pause/loop, navegador de arquivos, apagão e saída em tela cheia numa segunda tela. As três camadas tocam juntas, somadas de baixo para cima, com modo de mescla e solo por camada. Há mapeamento de saída em **Output > Advanced** (screens, slices, máscaras, warp pelos 4 cantos e presets; veja [docs/advanced-output.md](docs/advanced-output.md)). Ainda não há áudio, transições nem efeitos; o que não funciona aparece em cinza. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
+Hoje o aplicativo tem a primeira entrega da interface: grade de clipes (3 camadas por 8 colunas), monitores, opacidade, play/pause/loop, navegador de arquivos, apagão e saída em tela cheia numa segunda tela. As três camadas tocam juntas, somadas de baixo para cima, com modo de mescla e solo por camada. Há mapeamento de saída em **Output > Advanced** (screens, slices, máscaras, warp por perspectiva, grade Linear ou Bezier e presets; veja [docs/advanced-output.md](docs/advanced-output.md)). Ainda não há áudio, transições nem efeitos; o que não funciona aparece em cinza. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
 
 Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GPUI Kit](https://github.com/longbridge/gpui-kit) (versão fixada em 1.1.0).
 
