@@ -74,6 +74,12 @@ $clipes = 1..3 | ForEach-Object { "  <Clip layer=`"$_`" column=`"1`" name=`"v$_`
   '  <Layer index="1" opacity="1" hidden="false"/>', '  <Layer index="2" opacity="0.5" hidden="false"/>',
   '  <Layer index="3" opacity="0.5" hidden="false"/>') + $clipes + $extra + '</OpenLumeComposition>' | Set-Content $comp
 $env:OPENLUME_LOG = '1'
+function Monitor {
+    $img = New-Object System.Drawing.Bitmap 246, 52
+    $g = [System.Drawing.Graphics]::FromImage($img); $g.CopyFromScreen(5, 463, 0, 0, $img.Size)
+    $h = @(); for ($i = 2; $i -lt 246; $i += 4) { for ($j = 2; $j -lt 52; $j += 4) { $h += $img.GetPixel($i, $j).ToArgb() } }
+    $g.Dispose(); $img.Dispose(); $h -join ','
+}
 function Rajada($x, $y, $nome) {
     # Clica e amostra o Output Monitor sem parar por 3 s; conta quadros pretos.
     $img = New-Object System.Drawing.Bitmap 246, 52
@@ -115,6 +121,16 @@ try {
     Rajada 658 66 'troca-com-ignore'
     Captura '11-coluna4-com-ignore'; Ritmo 'ignore'
     Teclas '^s' '12-salva'
+    # Três camadas pausadas: o Output Monitor deve ficar parado e acompanhar o Solo.
+    Clique 297 66 '13-coluna1'
+    foreach ($y in 158, 254, 342) { Clique 265 $y "14-seleciona-$y"; Clique 564 556 "15-pausa-$y" }
+    $m1 = Monitor; Start-Sleep -Seconds 2; $m2 = Monitor
+    Write-Host "PAUSADO| parado=$($m1 -eq $m2)"; Captura '16-pausado'
+    Clique 71 223 '17-pausado-solo'
+    $m3 = Monitor; Write-Host "PAUSADO| mudou_com_solo=$($m3 -ne $m2)"
+    Clique 71 223 '18-pausado-sem-solo'
+    $m4 = Monitor; Write-Host "PAUSADO| voltou_igual=$($m4 -eq $m2)"
+    Teclas '^s' $null
     Fechar
 }
 finally {
