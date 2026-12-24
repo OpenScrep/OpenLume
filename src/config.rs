@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
+    /// Última composição aberta ou salva, reaberta ao iniciar.
+    pub composicao: Option<PathBuf>,
     pub ingles: bool,
     /// Larguras de H, I, J e K em fração da janela.
     pub larguras: [f32; 4],
@@ -18,6 +20,7 @@ impl Default for Config {
             ingles,
             larguras: [0.25, 0.25, 0.33, 0.17],
             grade: 0.36,
+            composicao: None,
         }
     }
 }
@@ -39,8 +42,8 @@ pub fn pasta_do_programa() -> Option<PathBuf> {
     Some(base?.join("openlume"))
 }
 
-/// `Documentos/OpenLume/presets/screensetup`, como no Resolume.
-pub fn pasta_de_presets() -> Option<PathBuf> {
+/// `Documentos/OpenLume`.
+fn pasta_de_documentos() -> Option<PathBuf> {
     let casa = PathBuf::from(std::env::var_os(if cfg!(windows) {
         "USERPROFILE"
     } else {
@@ -54,7 +57,16 @@ pub fn pasta_de_presets() -> Option<PathBuf> {
             casa.join("Documents")
         }
     });
-    Some(documentos.join("OpenLume/presets/screensetup"))
+    Some(documentos.join("OpenLume"))
+}
+
+/// `Documentos/OpenLume/presets/screensetup`, como no Resolume.
+pub fn pasta_de_presets() -> Option<PathBuf> {
+    Some(pasta_de_documentos()?.join("presets/screensetup"))
+}
+
+pub fn pasta_de_composicoes() -> Option<PathBuf> {
+    Some(pasta_de_documentos()?.join("compositions"))
 }
 
 /// No Linux, a pasta de documentos que o ambiente de trabalho configurou.
@@ -84,6 +96,7 @@ impl Config {
         let fracao = |v: &str| v.parse::<f32>().ok().filter(|f| (0.05..=0.9).contains(f));
         for (chave, valor) in texto.lines().filter_map(|l| l.split_once('=')) {
             match chave {
+                "composicao" if !valor.is_empty() => config.composicao = Some(valor.into()),
                 "idioma" => config.ingles = valor == "en",
                 "grade" => config.grade = fracao(valor).unwrap_or(config.grade),
                 "larguras" => {
@@ -100,8 +113,14 @@ impl Config {
 
     fn texto(&self) -> String {
         let [h, i, j, k] = self.larguras;
+        let composicao = self
+            .composicao
+            .as_deref()
+            .and_then(std::path::Path::to_str)
+            .filter(|c| !c.contains(['\n', '\r']))
+            .unwrap_or_default();
         format!(
-            "idioma={}\ngrade={:.4}\nlarguras={h:.4},{i:.4},{j:.4},{k:.4}\n",
+            "idioma={}\ngrade={:.4}\nlarguras={h:.4},{i:.4},{j:.4},{k:.4}\ncomposicao={composicao}\n",
             if self.ingles { "en" } else { "pt" },
             self.grade
         )
@@ -121,7 +140,7 @@ impl Config {
         if let Some(pasta) = arquivo.parent() {
             let _ = std::fs::create_dir_all(pasta);
         }
-        let _ = std::fs::write(arquivo, self.texto());
+        let _ = gravar(&arquivo, &self.texto());
     }
 }
 
@@ -149,6 +168,7 @@ mod testes {
             ingles: true,
             larguras: [0.2, 0.3, 0.3, 0.2],
             grade: 0.4,
+            composicao: Some("/a/b=c d.olcomp".into()),
         };
         assert_eq!(Config::interpretar(&config.texto()), config);
     }

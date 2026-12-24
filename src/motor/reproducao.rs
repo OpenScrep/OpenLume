@@ -59,10 +59,16 @@ impl Reproducao {
         tamanho: (u32, u32),
         repetir: bool,
     ) -> Result<Self, Erro> {
-        let decodificador = Decodificador::iniciar(caminho, &info, tamanho)?;
+        let decodificador = Decodificador::iniciar(caminho, &info, tamanho, false)?;
         let mut reproducao = Self::com(info, tamanho, decodificador);
         reproducao.repetir(repetir);
         Ok(reproducao)
+    }
+
+    /// Para o Preview Monitor: pequena, repetindo e sem disputar o processador.
+    pub fn previa(caminho: &Path, info: Info, tamanho: (u32, u32)) -> Result<Self, Erro> {
+        let decodificador = Decodificador::iniciar(caminho, &info, tamanho, true)?;
+        Ok(Self::com(info, tamanho, decodificador))
     }
 
     fn com(info: Info, tamanho: (u32, u32), decodificador: Decodificador) -> Self {

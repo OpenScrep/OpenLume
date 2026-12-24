@@ -20,7 +20,21 @@ Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GP
 | Ctrl+Shift+D | desliga a saída |
 | Delete | limpa o clipe selecionado |
 
-Disparar um clipe em outra camada substitui o que está no ar. Cada clipe toca em repetição até o **Loop** ser desligado. Não há áudio. Se um arquivo não puder ser aberto, o que está no ar continua e o erro aparece na janela. O idioma (português ou inglês), a largura dos painéis e a divisão da grade ficam salvos; a grade de clipes não.
+Disparar um clipe em outra camada substitui o que está no ar. Cada clipe toca em repetição até o **Loop** ser desligado. Não há áudio. Se um arquivo não puder ser aberto, o que está no ar continua e o erro aparece na janela. O idioma (português ou inglês), a largura dos painéis e a divisão da grade ficam salvos; a grade de clipes é salva na composição (veja abaixo).
+
+### Composição
+
+O menu **Composition** tem **New** (Ctrl+N), **Open** (Ctrl+O), **Save** (Ctrl+S) e **Save As** (Ctrl+Shift+S), como no Resolume (no Mac, ⌘). A composição é um arquivo `.olcomp` com os vídeos de cada quadrado (caminho, nome e repetição) e a opacidade e o **B** de cada camada. Os vídeos não são copiados para dentro dela. O preset do Advanced Output é salvo à parte.
+
+- A última composição salva ou aberta volta ao abrir o programa.
+- Vídeo ausente ou estragado continua na grade, marcado **⚠ indisponível**; clicar na miniatura tenta de novo.
+- Sair, abrir outra ou começar uma nova com alterações não salvas pergunta antes. O título da janela mostra `*`.
+- Também dá para abrir arrastando o `.olcomp` para a janela ou com `openlume minha.olcomp`.
+- No Linux sem janela de arquivos do sistema (xdg-desktop-portal), **Save As** grava em `Documentos/OpenLume/compositions` e mostra o caminho.
+
+### Preview Monitor
+
+O clipe selecionado (ou o arquivo escolhido em **Files**) roda em movimento, em até 320x180 e 15 quadros por segundo, com prioridade abaixo da do vídeo no ar. Se ele já é o que está no ar, a prévia repete o monitor de saída.
 
 O código separa o motor (`src/motor/`: vídeo, reprodução, grade e telas) da interface (`src/tela/`). Ícones, fontes e logo: [assets/LICENCAS.md](assets/LICENCAS.md).
 

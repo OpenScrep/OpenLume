@@ -487,7 +487,7 @@ impl Avancada {
     }
 }
 
-fn escapar(texto: &str) -> String {
+pub(super) fn escapar(texto: &str) -> String {
     texto
         .chars()
         .filter(|c| !c.is_control())
@@ -506,21 +506,21 @@ fn desescapar(texto: &str) -> String {
         .replace("&amp;", "&")
 }
 
-struct Marca {
-    nome: String,
-    fecha: bool,
+pub(super) struct Marca {
+    pub(super) nome: String,
+    pub(super) fecha: bool,
     atributos: Vec<(String, String)>,
 }
 
 impl Marca {
-    fn ler(&self, nome: &str) -> Option<&str> {
+    pub(super) fn ler(&self, nome: &str) -> Option<&str> {
         self.atributos
             .iter()
             .find(|(n, _)| n == nome)
             .map(|(_, v)| v.as_str())
     }
 
-    fn logico(&self, nome: &str) -> Option<bool> {
+    pub(super) fn logico(&self, nome: &str) -> Option<bool> {
         self.ler(nome)?.parse().ok()
     }
 
@@ -559,7 +559,7 @@ fn coordenada(texto: &str) -> Option<f64> {
 
 /// Separa as marcas. Só entende o que o OpenLume grava: elementos com
 /// atributos entre aspas, sem texto solto.
-fn marcas(texto: &str) -> Option<Vec<Marca>> {
+pub(super) fn marcas(texto: &str) -> Option<Vec<Marca>> {
     let mut resto = texto.trim_start_matches('\u{feff}').trim();
     let mut lidas = Vec::new();
     while !resto.is_empty() {

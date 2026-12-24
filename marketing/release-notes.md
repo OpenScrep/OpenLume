@@ -38,6 +38,8 @@ O pacote **não inclui o ffmpeg**: instale-o (passo abaixo), senão o app abre m
 4. **Espaço** liga e desliga o apagão. **Esc** encerra a saída. **F**, na janela de saída, alterna a tela cheia.
 5. **X** tira o clipe do ar na camada, **B** esconde a camada e a barra **V** ajusta a opacidade (botão direito volta a 100%).
 6. **Abrir vídeo**, arrastar para fora da grade ou `openlume video.mp4` carregam e já tocam.
+7. Clique no **nome** de um clipe: ele roda no **Preview Monitor** sem ir ao ar.
+8. **Ctrl+S** salva a composição (grade e ajustes das camadas). Feche e abra o programa: ela volta. **Ctrl+N** começa uma nova e **Ctrl+O** abre outra.
 
 **Toca um vídeo por vez:** disparar um clipe em outra camada substitui o que está no ar. O que aparece em cinza ainda não está disponível.
 
@@ -62,6 +64,6 @@ Se algo falhar, diga o sistema, o tamanho das telas e o que você fez antes.
 - A fluidez pode ficar abaixo da do arquivo, principalmente sem placa de vídeo. Nos testes sem placa, esta interface ficou mais pesada que a versão anterior.
 - **Disparo do clipe:** pode levar mais que os 0,2 s planejados (cerca de 0,3 s nos testes sem placa de vídeo). Esta versão ainda não atende essa meta.
 - Em tela 1366×768 com escala de 150%, é preciso rolar a grade para ver a camada 1.
-- A grade de clipes não é salva ao fechar o programa. O monitor de prévia mostra uma imagem parada. Não há áudio.
+- Não há áudio.
 - Windows: testes automáticos, abertura do programa e da janela Advanced Output conferidos em máquina virtual (1024x768). **Não testado:** uso completo no Windows (inclusive mapeamento com vídeo), segunda tela, projetor real, GPU (placa de vídeo) e Wayland.
 - No Linux, o botão **Abrir vídeo** usa o `xdg-desktop-portal`, presente nos ambientes de trabalho comuns. Sem ele, arraste o arquivo ou use a linha de comando.

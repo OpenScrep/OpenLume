@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 
 use super::Principal;
+use super::projeto::Depois;
 use super::tema::{CONTROLE, PAINEL};
 use crate::motor::composicao::Celula;
 
@@ -96,9 +97,8 @@ impl Principal {
                     p.ajuda_aberta = true;
                     cx.notify();
                 }))
-                .item(item(p, t("Sair", "Quit"), |p, _, cx| {
-                    p.parar_tudo();
-                    cx.quit();
+                .item(item(p, t("Sair", "Quit"), |p, w, cx| {
+                    p.pedir(Depois::Sair, w, cx)
                 }))
             }),
         );
@@ -107,12 +107,27 @@ impl Principal {
             cx,
             Box::new(|menu, p, ingles, _| {
                 let t = |pt: &'static str, en: &'static str| if ingles { en } else { pt };
-                menu.item(item(
+                // Os mesmos nomes e atalhos do Resolume.
+                menu.item(item(p, "New Composition (Ctrl+N)", |p, w, cx| {
+                    p.pedir(Depois::Nova, w, cx)
+                }))
+                .item(item(p, "Open Composition… (Ctrl+O)", |p, w, cx| {
+                    p.pedir(Depois::Abrir(None), w, cx)
+                }))
+                .item(item(p, "Save Composition (Ctrl+S)", |p, w, cx| {
+                    p.salvar(None, w, cx)
+                }))
+                .item(item(
+                    p,
+                    "Save Composition As… (Ctrl+Shift+S)",
+                    |p, w, cx| p.salvar_como(None, w, cx),
+                ))
+                .separator()
+                .item(item(
                     p,
                     t("Abrir vídeo…", "Open video…"),
                     |p, w, cx| p.escolher_arquivo(w, cx),
                 ))
-                .item(indisponivel(t("Salvar projeto", "Save project"), ingles))
             }),
         );
         let deck = self.menu_de(
