@@ -77,6 +77,8 @@ try {
     Fechar
     Abrir @() '4-reaberto'
     if ([W]::Titulos([uint32]$p.Id) -like 'OpenLume - prova*') { Write-Host 'REABRIU=ok' } else { Write-Host 'REABRIU=nao' }
+    Clique 258 348 '4b-previa-a'
+    Start-Sleep -Seconds 2; Captura '4c-previa-b'
     Clique 492 38 '5-menu-output'
     Clique 505 163 '6-advanced'
     if ([W]::Titulos([uint32]$p.Id) -contains 'Advanced Output') { Write-Host 'ADVANCED_OUTPUT=aberto' } else { Write-Host 'ADVANCED_OUTPUT=nao_aberto' }
