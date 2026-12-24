@@ -77,6 +77,7 @@ impl Principal {
     ) -> gpui_kit::AnyElement {
         let principal = cx.entity().downgrade();
         let atual = self.mesclas[camada];
+        let ignora = self.ignora_coluna[camada];
         Button::new(("mescla", camada))
             .label(format!("{} ▾", atual.nome()))
             .xsmall()
@@ -89,7 +90,11 @@ impl Principal {
                     });
                     menu = menu.item(escolha.checked(modo == atual));
                 }
-                menu
+                // O mesmo nome do Resolume (Trigger Options).
+                let ignorar = item(&principal, "Ignore Column Trigger", move |p, _, cx| {
+                    p.alternar_ignora_coluna(camada, cx)
+                });
+                menu.separator().item(ignorar.checked(ignora))
             })
             .into_any_element()
     }
@@ -166,10 +171,11 @@ impl Principal {
             cx,
             Box::new(|menu, _, ingles, _| menu.item(indisponivel("Group", ingles))),
         );
+        let ignora = self.ignora_coluna[self.camada_atual()];
         let camada = self.menu_de(
             "Layer",
             cx,
-            Box::new(|menu, p, ingles, _| {
+            Box::new(move |menu, p, ingles, _| {
                 let t = |pt: &'static str, en: &'static str| if ingles { en } else { pt };
                 menu.item(item(p, t("Ejetar (X)", "Eject (X)"), |p, _, cx| {
                     p.ejetar(p.camada_atual(), cx)
@@ -184,6 +190,12 @@ impl Principal {
                     t("Solo: só esta camada (S)", "Solo this layer (S)"),
                     |p, _, cx| p.alternar_solo(p.camada_atual(), cx),
                 ))
+                .item(
+                    item(p, "Ignore Column Trigger", |p, _, cx| {
+                        p.alternar_ignora_coluna(p.camada_atual(), cx)
+                    })
+                    .checked(ignora),
+                )
                 .item(indisponivel(t("Nova camada", "New layer"), ingles))
             }),
         );

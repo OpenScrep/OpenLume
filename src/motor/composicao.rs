@@ -41,11 +41,13 @@ impl<T> Grade<T> {
             .find(|&c| self.ver(c).is_none())
     }
 
-    /// Células ocupadas de uma coluna, de baixo para cima.
-    pub fn coluna(&self, coluna: usize) -> Vec<Celula> {
+    /// O que o disparo de uma coluna alcança, de baixo para cima: a célula de
+    /// cada camada e se há clipe nela (sem clipe, a camada sai do ar). Camada
+    /// que ignora colunas fica de fora.
+    pub fn coluna(&self, coluna: usize, ignoram: &[bool; CAMADAS]) -> Vec<(Celula, bool)> {
         (0..CAMADAS)
-            .map(|camada| (camada, coluna))
-            .filter(|&c| self.ver(c).is_some())
+            .filter(|&camada| !ignoram[camada])
+            .map(|camada| ((camada, coluna), self.ver((camada, coluna)).is_some()))
             .collect()
     }
 }
@@ -126,12 +128,22 @@ mod testes {
     }
 
     #[test]
-    fn coluna_dispara_todas_as_camadas() {
+    fn coluna_dispara_os_clipes_e_limpa_os_vazios() {
         let mut grade = Grade::default();
-        assert!(grade.coluna(1).is_empty());
         grade.trocar((2, 1), Some('b'));
         grade.trocar((0, 1), Some('a'));
-        assert_eq!(grade.coluna(1), [(0, 1), (2, 1)]);
+        assert_eq!(
+            grade.coluna(1, &[false; CAMADAS]),
+            [((0, 1), true), ((1, 1), false), ((2, 1), true)]
+        );
+    }
+
+    #[test]
+    fn camada_que_ignora_coluna_fica_de_fora() {
+        let mut grade = Grade::default();
+        grade.trocar((0, 1), Some('a'));
+        assert_eq!(grade.coluna(1, &[true, false, true]), [((1, 1), false)]);
+        assert!(grade.coluna(1, &[true; CAMADAS]).is_empty());
     }
 
     #[test]

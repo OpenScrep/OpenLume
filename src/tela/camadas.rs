@@ -38,12 +38,19 @@ pub(super) struct Mistura {
     ultimo: Option<Instant>,
     /// Quanto da opacidade vem da imagem atual: a da camada, quando ela vai
     /// direto; 1 na composta, que já a traz aplicada.
-    base: f32,
+    pub(super) base: f32,
     /// Disparos esperando aparecer numa composição: pedido e instante.
     disparos: Vec<(u64, Instant)>,
     /// Tempos das composições desde o último relatório (`OPENLUME_LOG`).
     tempos: Vec<f64>,
     relatorio: Option<Instant>,
+}
+
+/// Sem relatório não há quem esvazie a lista: não guarda nada.
+fn anotar_tempo(tempos: &mut Vec<f64>, ms: f64, relatando: bool) {
+    if relatando {
+        tempos.push(ms);
+    }
 }
 
 fn registrar() -> bool {
@@ -185,16 +192,20 @@ impl Principal {
         cx.notify();
     }
 
-    /// Dispara o clipe de cada camada na coluna. Camada sem clipe nela
-    /// continua como está.
+    /// Dispara o clipe de cada camada na coluna e tira do ar a camada com o
+    /// espaço vazio. Camada com Ignore Column Trigger não muda.
     pub(super) fn disparar_coluna(
         &mut self,
         coluna: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for celula in self.grade.coluna(coluna) {
-            self.disparar(celula, window, cx);
+        for (celula, tem_clipe) in self.grade.coluna(coluna, &self.ignora_coluna) {
+            if tem_clipe {
+                self.disparar(celula, window, cx);
+            } else {
+                self.ejetar(celula.0, cx);
+            }
         }
     }
 
@@ -362,7 +373,7 @@ impl Principal {
         };
         let mut ultimo = None;
         for resultado in compositor.resultados.try_iter() {
-            self.mistura.tempos.push(resultado.ms);
+            anotar_tempo(&mut self.mistura.tempos, resultado.ms, registrar());
             ultimo = Some(resultado);
         }
         let Some(resultado) = ultimo else {
@@ -538,5 +549,21 @@ impl Principal {
         } else {
             Duration::from_millis(15)
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::anotar_tempo;
+
+    #[test]
+    fn tempos_so_sao_guardados_com_relatorio() {
+        let mut tempos = Vec::new();
+        for _ in 0..1000 {
+            anotar_tempo(&mut tempos, 1., false);
+        }
+        assert!(tempos.is_empty());
+        anotar_tempo(&mut tempos, 1., true);
+        assert_eq!(tempos, [1.]);
     }
 }

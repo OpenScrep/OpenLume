@@ -22,7 +22,7 @@ Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GP
 
 ### Camadas
 
-Cada camada toca o próprio clipe, e a saída é a soma delas, de baixo (Layer 1) para cima, sobre preto. Disparar um clipe só troca o da camada dele. O título da coluna dispara todos os clipes dela; camada sem clipe naquela coluna continua como está.
+Cada camada toca o próprio clipe, e a saída é a soma delas, de baixo (Layer 1) para cima, sobre preto. Disparar um clipe só troca o da camada dele. O título da coluna dispara todos os clipes dela; a camada com espaço vazio naquela coluna sai do ar. Com **Ignore Column Trigger** (no botão Add ▾ da camada ou no menu Layer), a camada não muda no disparo de coluna e aparece marcada com ⊘.
 
 - **X** tira o clipe da camada, **B** esconde a camada, **V** ajusta a opacidade e **S** mostra só aquela camada (um solo por vez). Com **S** e **B** na mesma camada, a saída fica preta.
 - **Add ▾** escolhe a mescla: **Add** (padrão, soma a luz; o preto some), **Alpha** (cobre o que está abaixo, conforme a opacidade), **Screen** (clareia) e **Multiply** (escurece; sozinha sobre o fundo preto, fica preta).
