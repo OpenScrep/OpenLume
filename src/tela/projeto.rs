@@ -7,7 +7,7 @@ use gpui_kit::{Context, PathPromptOptions, PromptLevel, Window};
 use super::{Clipe, Principal};
 use crate::config;
 use crate::motor::composicao::{CAMADAS, COLUNAS};
-use crate::motor::projeto::{Camada, ClipeSalvo, EXTENSAO, Projeto};
+use crate::motor::projeto::{Camada, ClipeSalvo, EXTENSAO, Projeto, e_composicao};
 
 /// O que fazer depois de resolver as alterações não salvas.
 #[derive(Clone)]
@@ -74,38 +74,85 @@ impl Principal {
             return;
         }
         self.terminar_renome(true, cx);
-        if !self.alterada() {
+        // Nova e Abrir tiram da saída o que está tocando.
+        let apaga_a_saida = matches!(depois, Depois::Nova | Depois::Abrir(_))
+            && (self.no_ar.is_some() || self.proximo.is_some());
+        if self.alterada() {
+            let detalhe = if apaga_a_saida {
+                self.t(
+                    "O clipe no ar vai sair da saída.",
+                    "The clip on air leaves the output.",
+                )
+            } else {
+                self.t(
+                    "Sem salvar, elas serão perdidas.",
+                    "If you don't save, they will be lost.",
+                )
+            };
+            self.perguntar(
+                self.t(
+                    "A composição tem alterações não salvas.",
+                    "The composition has unsaved changes.",
+                ),
+                detalhe,
+                &[
+                    self.t("Salvar", "Save"),
+                    self.t("Descartar", "Discard"),
+                    self.t("Cancelar", "Cancel"),
+                ],
+                window,
+                cx,
+                move |p, resposta, window, cx| match resposta {
+                    0 => p.salvar(Some(depois), window, cx),
+                    1 => p.executar(depois, window, cx),
+                    _ => {}
+                },
+            );
+        } else if apaga_a_saida {
+            self.perguntar(
+                self.t("Há um clipe no ar.", "A clip is on air."),
+                self.t("A saída vai apagar.", "The output will go black."),
+                &[
+                    self.t("Continuar", "Continue"),
+                    self.t("Cancelar", "Cancel"),
+                ],
+                window,
+                cx,
+                move |p, resposta, window, cx| {
+                    if resposta == 0 {
+                        p.executar(depois, window, cx);
+                    }
+                },
+            );
+        } else {
             self.executar(depois, window, cx);
-            return;
         }
+    }
+
+    /// Pergunta na janela principal. Enquanto espera, o mouse não alcança os
+    /// controles de trás.
+    fn perguntar(
+        &mut self,
+        mensagem: &str,
+        detalhe: &str,
+        botoes: &[&str],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        responder: impl FnOnce(&mut Self, usize, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         self.perguntando = true;
-        let resposta = window.prompt(
-            PromptLevel::Warning,
-            self.t(
-                "A composição tem alterações não salvas.",
-                "The composition has unsaved changes.",
-            ),
-            Some(self.t(
-                "Sem salvar, elas serão perdidas.",
-                "If you don't save, they will be lost.",
-            )),
-            &[
-                self.t("Salvar", "Save"),
-                self.t("Descartar", "Discard"),
-                self.t("Cancelar", "Cancel"),
-            ],
-            cx,
-        );
+        self.bloqueada = true;
+        let resposta = window.prompt(PromptLevel::Warning, mensagem, Some(detalhe), botoes, cx);
         cx.spawn_in(window, async move |principal, cx| {
             let resposta = resposta.await;
             principal
                 .update_in(cx, |p, window, cx| {
                     p.perguntando = false;
-                    match resposta {
-                        Ok(0) => p.salvar(Some(depois), window, cx),
-                        Ok(1) => p.executar(depois, window, cx),
-                        _ => {}
+                    p.bloqueada = false;
+                    if let Ok(resposta) = resposta {
+                        responder(p, resposta, window, cx);
                     }
+                    cx.notify();
                 })
                 .ok();
         })
@@ -132,6 +179,10 @@ impl Principal {
 
     /// Fechar a janela principal: `true` se pode fechar já.
     pub fn pode_fechar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Um nome ainda no campo conta como alteração.
+        if !self.perguntando {
+            self.terminar_renome(true, cx);
+        }
         if self.medicao.is_some() || (!self.perguntando && !self.alterada()) {
             return true;
         }
@@ -196,18 +247,8 @@ impl Principal {
                 .update_in(cx, |p, window, cx| {
                     p.perguntando = false;
                     match resposta {
-                        Ok(Ok(Some(mut caminho))) => {
-                            if !crate::motor::projeto::e_composicao(&caminho) {
-                                let mut nome = caminho.into_os_string();
-                                nome.push(".");
-                                nome.push(EXTENSAO);
-                                caminho = nome.into();
-                            }
-                            if p.gravar_em(caminho, cx)
-                                && let Some(depois) = depois
-                            {
-                                p.executar(depois, window, cx);
-                            }
+                        Ok(Ok(Some(escolhido))) => {
+                            p.salvar_no_escolhido(escolhido, depois, window, cx);
                         }
                         Ok(Ok(None)) | Err(_) => {}
                         // Sem janela de arquivos: grava na pasta padrão e diz
@@ -219,6 +260,60 @@ impl Principal {
         })
         .detach();
         cx.notify();
+    }
+
+    /// A janela de arquivos só confirmou o nome como foi digitado: se a
+    /// extensão foi posta depois e o arquivo existe, confirma antes.
+    fn salvar_no_escolhido(
+        &mut self,
+        escolhido: PathBuf,
+        depois: Option<Depois>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (caminho, confirmar) = destino_de_salvar(escolhido, self.arquivo.as_deref());
+        if !confirmar {
+            self.gravar_e_seguir(caminho, depois, window, cx);
+            return;
+        }
+        let nome = caminho
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let mensagem = format!(
+            "{} {nome}",
+            self.t("Já existe o arquivo", "The file already exists:")
+        );
+        self.perguntar(
+            &mensagem,
+            self.t("Substituir apaga o que há nele.", "Replacing erases it."),
+            &[
+                self.t("Substituir", "Replace"),
+                self.t("Cancelar", "Cancel"),
+            ],
+            window,
+            cx,
+            move |p, resposta, window, cx| {
+                if resposta == 0 {
+                    p.gravar_e_seguir(caminho, depois, window, cx);
+                }
+            },
+        );
+    }
+
+    fn gravar_e_seguir(
+        &mut self,
+        caminho: PathBuf,
+        depois: Option<Depois>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.gravar_em(caminho, cx)
+            && let Some(depois) = depois
+        {
+            self.executar(depois, window, cx);
+        }
     }
 
     fn salvar_na_pasta_padrao(&mut self, pasta: &Path, cx: &mut Context<Self>) {
@@ -355,7 +450,7 @@ impl Principal {
         self.renomeando = None;
         self.proximo = None;
         self.selecionado = None;
-        self.previa_arquivo = None;
+        self.fechar_previa_arquivo(cx);
         self.previa.parar(cx);
         self.tirar_do_ar(cx);
         // Exames ainda em andamento deixam de valer.
@@ -396,5 +491,42 @@ impl Principal {
         }
         self.salvo = self.projeto_atual().xml();
         self.publicar(cx);
+    }
+}
+
+/// Onde gravar o nome escolhido em "Salvar como", e se é preciso confirmar a
+/// substituição de um arquivo que a janela não mostrou.
+fn destino_de_salvar(escolhido: PathBuf, atual: Option<&Path>) -> (PathBuf, bool) {
+    if e_composicao(&escolhido) {
+        return (escolhido, false);
+    }
+    let mut nome = escolhido.into_os_string();
+    nome.push(".");
+    nome.push(EXTENSAO);
+    let caminho = PathBuf::from(nome);
+    let confirmar = caminho.exists() && atual != Some(caminho.as_path());
+    (caminho, confirmar)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn salvar_como_sem_extensao_nao_sobrescreve_sem_confirmar() {
+        let pasta = std::env::temp_dir().join(format!("openlume-salvar-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let existente = pasta.join("show.olcomp");
+        std::fs::write(&existente, "x").unwrap();
+
+        let sem = |nome: &str, atual| destino_de_salvar(pasta.join(nome), atual);
+        assert_eq!(sem("show", None), (existente.clone(), true));
+        assert_eq!(sem("novo", None), (pasta.join("novo.olcomp"), false));
+        // Regravar a composição aberta não precisa perguntar.
+        assert_eq!(sem("show", Some(&existente)), (existente.clone(), false));
+        // Com a extensão, a própria janela de arquivos já confirmou.
+        assert_eq!(sem("show.olcomp", None), (existente.clone(), false));
+
+        std::fs::remove_dir_all(&pasta).unwrap();
     }
 }

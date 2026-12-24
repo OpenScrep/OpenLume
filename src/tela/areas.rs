@@ -1331,5 +1331,9 @@ impl Render for Principal {
             // Por cima de tudo, para a grade não sair do lugar no meio do show.
             .children(aviso.map(|a| a.absolute().left_0().right_0().bottom(px(26.))))
             .children(ajuda)
+            // Fica por baixo da pergunta e por cima de todo o resto.
+            .when(self.bloqueada, |d| {
+                d.child(div().absolute().top_0().left_0().size_full().occlude())
+            })
     }
 }

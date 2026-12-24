@@ -28,7 +28,7 @@ O menu **Composition** tem **New** (Ctrl+N), **Open** (Ctrl+O), **Save** (Ctrl+S
 
 - A última composição salva ou aberta volta ao abrir o programa.
 - Vídeo ausente ou estragado continua na grade, marcado **⚠ indisponível**; clicar na miniatura tenta de novo.
-- Sair, abrir outra ou começar uma nova com alterações não salvas pergunta antes. O título da janela mostra `*`.
+- Sair, abrir outra ou começar uma nova com alterações não salvas pergunta antes. O título da janela mostra `*`. Com um clipe no ar, **New** e **Open** pedem confirmação mesmo sem alterações, porque a saída apaga. **Save As** confirma antes de substituir um arquivo que já existe.
 - Também dá para abrir arrastando o `.olcomp` para a janela ou com `openlume minha.olcomp`.
 - No Linux sem janela de arquivos do sistema (xdg-desktop-portal), **Save As** grava em `Documentos/OpenLume/compositions` e mostra o caminho.
 
