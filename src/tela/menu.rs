@@ -12,6 +12,7 @@ use super::Principal;
 use super::projeto::Depois;
 use super::tema::{CONTROLE, PAINEL};
 use crate::motor::composicao::Celula;
+use crate::motor::mistura::Mescla;
 
 fn item(
     principal: &WeakEntity<Principal>,
@@ -68,6 +69,31 @@ type Montar =
     Box<dyn Fn(PopupMenu, &WeakEntity<Principal>, bool, &mut Context<PopupMenu>) -> PopupMenu>;
 
 impl Principal {
+    /// "Add ▾" da faixa da camada: o modo como ela se junta às de baixo.
+    pub(super) fn botao_de_mescla(
+        &self,
+        camada: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let principal = cx.entity().downgrade();
+        let atual = self.mesclas[camada];
+        Button::new(("mescla", camada))
+            .label(format!("{} ▾", atual.nome()))
+            .xsmall()
+            .outline()
+            .dropdown_menu(move |mut menu, _, cx| {
+                marcar(&principal, cx);
+                for modo in Mescla::TODAS {
+                    let escolha = item(&principal, modo.nome(), move |p, _, cx| {
+                        p.mesclar(camada, modo, cx)
+                    });
+                    menu = menu.item(escolha.checked(modo == atual));
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     fn menu_de(
         &self,
         id: &'static str,
@@ -152,6 +178,11 @@ impl Principal {
                     p,
                     t("Esconder ou mostrar (B)", "Hide or show (B)"),
                     |p, _, cx| p.alternar_oculta(p.camada_atual(), cx),
+                ))
+                .item(item(
+                    p,
+                    t("Solo: só esta camada (S)", "Solo this layer (S)"),
+                    |p, _, cx| p.alternar_solo(p.camada_atual(), cx),
                 ))
                 .item(indisponivel(t("Nova camada", "New layer"), ingles))
             }),

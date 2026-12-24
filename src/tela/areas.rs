@@ -181,7 +181,8 @@ impl Principal {
     // --- A grade: composição, camadas, colunas e clipes (B, C, D) -------
 
     fn grade_de_clipes(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let no_ar = self.no_ar.as_ref().map(|a| a.celula);
+        let disparadas: [bool; COLUNAS] =
+            std::array::from_fn(|coluna| self.no_ar.iter().flatten().any(|a| a.celula.1 == coluna));
         let composicao = div()
             .flex()
             .items_center()
@@ -195,17 +196,13 @@ impl Principal {
                 self.botao(
                     "comp-x",
                     (
-                        "X: tira do ar o clipe que está tocando.",
-                        "X: ejects the clip that is playing.",
+                        "X: tira do ar os clipes de todas as camadas.",
+                        "X: ejects the clips on every layer.",
                     ),
                     cx,
                 )
                 .child("X")
-                .on_click(cx.listener(|p, _, _, cx| {
-                    if let Some(camada) = p.no_ar.as_ref().map(|a| a.celula.0) {
-                        p.ejetar(camada, cx);
-                    }
-                })),
+                .on_click(cx.listener(|p, _, _, cx| p.ejetar_tudo(cx))),
             )
             .child(
                 self.botao(
@@ -235,16 +232,15 @@ impl Principal {
         }
 
         let mut colunas = div().flex().flex_none().gap_1().h(px(26.));
-        for coluna in 0..COLUNAS {
-            let no_ar = no_ar.is_some_and(|c| c.1 == coluna);
+        for (coluna, &no_ar) in disparadas.iter().enumerate() {
             colunas = colunas.child(
                 self.botao(
                     format!("coluna-{coluna}"),
                     (
-                        "Coluna: toca o clipe da camada mais alta desta coluna. Só um vídeo toca \
-                         por vez.",
-                        "Column: plays the clip on the highest layer of this column. Only one video \
-                         plays at a time.",
+                        "Coluna: toca juntos os clipes desta coluna, cada um na sua camada. \
+                         Camada sem clipe nela continua como está.",
+                        "Column: plays this column's clips together, each on its layer. A layer \
+                         with no clip in it keeps playing.",
                     ),
                     cx,
                 )
@@ -292,7 +288,7 @@ impl Principal {
 
     fn faixa(&mut self, camada: usize, cx: &mut Context<Self>) -> AnyElement {
         let oculta = self.ocultas[camada];
-        let no_ar = self.no_ar.as_ref().is_some_and(|a| a.celula.0 == camada);
+        let no_ar = self.no_ar[camada].is_some();
         let ejetar = self
             .botao(
                 format!("x-{camada}"),
@@ -316,6 +312,21 @@ impl Principal {
             .child("B")
             .when(oculta, |d| d.bg(rgb(ERRO)).text_color(rgb(FUNDO)))
             .on_click(cx.listener(move |p, _, _, cx| p.alternar_oculta(camada, cx)));
+        let isolar = self
+            .botao(
+                format!("s-{camada}"),
+                (
+                    "S: solo. Mostra só esta camada; clique de novo para voltar todas.",
+                    "S: solo. Shows only this layer; click again to bring the others back.",
+                ),
+                cx,
+            )
+            .child("S")
+            .when(self.solo == Some(camada), |d| {
+                d.bg(rgb(AR)).text_color(rgb(FUNDO))
+            })
+            .on_click(cx.listener(move |p, _, _, cx| p.alternar_solo(camada, cx)));
+        let modo = self.botao_de_mescla(camada, cx);
         let fader = div()
             .id(SharedString::from(format!("v-{camada}")))
             .flex()
@@ -353,7 +364,7 @@ impl Principal {
             .border_color(rgb(CONTROLE))
             .child(ejetar)
             .child(ocultar)
-            .child(self.inativo(format!("s-{camada}"), "S"))
+            .child(isolar)
             .child(self.inativo(format!("m-{camada}"), "M"))
             .child(self.inativo(format!("a-{camada}"), "A"))
             .child(fader)
@@ -373,7 +384,7 @@ impl Principal {
                                 camada + 1
                             ))),
                     )
-                    .child(self.inativo(format!("modo-{camada}"), "Add ▾"))
+                    .child(modo)
                     .child(self.inativo(format!("ab-{camada}"), "A B")),
             )
             .into_any_element()
@@ -381,7 +392,7 @@ impl Principal {
 
     fn celula(&mut self, celula: Celula, cx: &mut Context<Self>) -> AnyElement {
         let (camada, coluna) = celula;
-        let no_ar = self.no_ar.as_ref().is_some_and(|a| a.celula == celula);
+        let no_ar = self.ativo_em(celula).is_some();
         let selecionada = self.selecionado == Some(celula);
         let clipe = self.grade.ver(celula);
         let cheia = clipe.is_some();
@@ -409,10 +420,10 @@ impl Principal {
             })
             .on_hover(self.explicar(
                 (
-                    "Miniatura: clique para tocar. Substitui o vídeo que está no ar, mesmo de \
-                     outra camada.",
-                    "Thumbnail: click to play. It replaces the video on air, even from another \
-                     layer.",
+                    "Miniatura: clique para tocar. Substitui o clipe desta camada; as outras \
+                     continuam.",
+                    "Thumbnail: click to play. It replaces this layer's clip; the other layers \
+                     keep playing.",
                 ),
                 cx,
             ));
@@ -638,7 +649,7 @@ impl Principal {
         };
         let previa = match self.fonte_da_previa() {
             Fonte::NoAr => self.monitor.imagem.clone(),
-            Fonte::Arquivo(..) => self.previa.imagem.clone(),
+            Fonte::Camada(_) | Fonte::Arquivo(..) => self.previa.imagem.clone(),
             Fonte::Parada => None,
         }
         .or(parada);
@@ -800,7 +811,7 @@ impl Principal {
                 ))
                 .into_any_element();
         };
-        let ativo = self.no_ar.as_ref().filter(|a| Some(a.celula) == celula);
+        let ativo = celula.and_then(|c| self.ativo_em(c));
         let tocando = ativo.is_some_and(|a| !a.reproducao.pausado() && !a.reproducao.terminou());
         let pausado = ativo.is_some_and(|a| a.reproducao.pausado());
         let repetir = clipe.repetir;
@@ -998,10 +1009,10 @@ impl Principal {
             .map(|(pt, en)| self.t(pt, en).to_string())
             .unwrap_or_else(|| {
                 self.t(
-                    "Passe o ponteiro sobre um controle para ver o que ele faz. Toca um vídeo por \
-                     vez: disparar em outra camada substitui o que está no ar.",
-                    "Point at a control to see what it does. One video plays at a time: triggering \
-                     on another layer replaces the one on air.",
+                    "Passe o ponteiro sobre um controle para ver o que ele faz. As camadas tocam \
+                     juntas, somadas de baixo (Layer 1) para cima.",
+                    "Point at a control to see what it does. Layers play together, combined from \
+                     bottom (Layer 1) to top.",
                 )
                 .to_string()
             });
@@ -1032,7 +1043,7 @@ impl Principal {
     // --- Status (M) e janela de ajuda -----------------------------------
 
     fn status(&self) -> impl IntoElement + use<> {
-        let medidas = self.no_ar.as_ref().map(|a| {
+        let medidas = self.principal().map(|a| {
             let r = &a.reproducao;
             format!(
                 "{} {:.1} fps  ·  {} {:.1} fps  ·  {} {}",
@@ -1082,10 +1093,10 @@ impl Principal {
     fn janela_de_ajuda(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let linhas: [(&str, &str); 8] = [
             (
-                "Toca um vídeo por vez. Disparar um clipe em outra camada SUBSTITUI o vídeo que \
-                 está no ar; as camadas ainda não se somam.",
-                "One video plays at a time. Triggering a clip on another layer REPLACES the video \
-                 on air; layers do not stack yet.",
+                "As camadas tocam juntas, somadas de baixo (Layer 1) para cima. Disparar um clipe \
+                 só troca o da camada dele; o título da coluna dispara todos os dela.",
+                "Layers play together, stacked from the bottom (Layer 1) up. Triggering a clip \
+                 only replaces the one on its layer; a column title triggers the whole column.",
             ),
             (
                 "Arraste um vídeo para uma célula, ou use Abrir vídeo. Clique na miniatura para \
@@ -1094,8 +1105,10 @@ impl Principal {
                  the name to just select.",
             ),
             (
-                "X tira do ar, B esconde a camada, V ajusta a opacidade (botão direito: 100%).",
-                "X ejects, B hides the layer, V sets opacity (right click: 100%).",
+                "Por camada: X tira do ar, B esconde, S mostra só ela, V ajusta a opacidade (botão \
+                 direito: 100%) e Add ▾ escolhe a mescla: Add, Alpha, Screen ou Multiply.",
+                "Per layer: X ejects, B hides, S solos, V sets opacity (right click: 100%) and \
+                 Add ▾ picks the blend mode: Add, Alpha, Screen or Multiply.",
             ),
             (
                 "Espaço: apagão. Esc: encerra a saída. F na janela de saída: tela cheia. \
@@ -1187,17 +1200,13 @@ impl Render for Principal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.atualizar_titulo(window);
         // Sem saída aberta, o monitor é a janela medida.
-        if !self.mapa.ligada()
-            && self.monitor.imagem.is_some()
-            && let Some(ativo) = &self.no_ar
-        {
-            ativo.reproducao.contador.desenhou(self.monitor.numero);
+        if !self.mapa.ligada() && self.monitor.imagem.is_some() {
+            for contador in self.contadores() {
+                contador.desenhou(self.monitor.numero);
+            }
         }
         // Com a saída aberta, os números são os dela.
-        if let Some(ativo) = &self.no_ar {
-            let contador = ativo.reproducao.contador.clone();
-            self.mapa.contar_em(contador, cx);
-        }
+        self.mapa.contar_em(self.contadores(), cx);
 
         let area = window.viewport_size();
         let (largura, altura) = (f32::from(area.width), f32::from(area.height));

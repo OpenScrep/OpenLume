@@ -41,12 +41,12 @@ impl<T> Grade<T> {
             .find(|&c| self.ver(c).is_none())
     }
 
-    /// Clipe que uma coluna põe no ar: com um vídeo ativo, o da camada mais alta.
-    pub fn da_coluna(&self, coluna: usize) -> Option<Celula> {
+    /// Células ocupadas de uma coluna, de baixo para cima.
+    pub fn coluna(&self, coluna: usize) -> Vec<Celula> {
         (0..CAMADAS)
-            .rev()
             .map(|camada| (camada, coluna))
-            .find(|&c| self.ver(c).is_some())
+            .filter(|&c| self.ver(c).is_some())
+            .collect()
     }
 }
 
@@ -126,12 +126,12 @@ mod testes {
     }
 
     #[test]
-    fn coluna_dispara_a_camada_mais_alta() {
+    fn coluna_dispara_todas_as_camadas() {
         let mut grade = Grade::default();
-        assert_eq!(grade.da_coluna(1), None);
-        grade.trocar((0, 1), Some('a'));
+        assert!(grade.coluna(1).is_empty());
         grade.trocar((2, 1), Some('b'));
-        assert_eq!(grade.da_coluna(1), Some((2, 1)));
+        grade.trocar((0, 1), Some('a'));
+        assert_eq!(grade.coluna(1), [(0, 1), (2, 1)]);
     }
 
     #[test]

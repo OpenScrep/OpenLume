@@ -23,13 +23,16 @@ pub struct Quadro {
 
 pub struct Saida {
     pub quadro: Quadro,
-    pub contador: Contador,
+    /// Um por camada que aparece no quadro.
+    pub contadores: Vec<Contador>,
 }
 
 impl Render for Saida {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         if self.quadro.imagem.is_some() {
-            self.contador.desenhou(self.quadro.numero);
+            for contador in &self.contadores {
+                contador.desenhou(self.quadro.numero);
+            }
         }
         // O tamanho é calculado aqui: com `size_full` a imagem seguia só a
         // largura e era cortada quando a proporção diferia da tela.

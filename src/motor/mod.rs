@@ -5,6 +5,7 @@ pub mod avancada;
 pub mod composicao;
 pub mod geometria;
 pub mod mapa;
+pub mod mistura;
 pub mod projeto;
 pub mod reproducao;
 pub mod telas;

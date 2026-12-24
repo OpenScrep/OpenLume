@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use super::avancada::{Marca, escapar, marcas};
 use super::composicao::{CAMADAS, COLUNAS, Celula};
+use super::mistura::Mescla;
 
 pub const EXTENSAO: &str = "olcomp";
 
@@ -20,6 +21,8 @@ pub struct ClipeSalvo {
 pub struct Camada {
     pub opacidade: f32,
     pub oculta: bool,
+    pub mescla: Mescla,
+    pub solo: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +40,8 @@ impl Default for Projeto {
             camadas: [Camada {
                 opacidade: 1.,
                 oculta: false,
+                mescla: Mescla::Add,
+                solo: false,
             }; CAMADAS],
             clipes: Vec::new(),
         }
@@ -68,10 +73,12 @@ impl Projeto {
         for (i, c) in self.camadas.iter().enumerate() {
             let _ = writeln!(
                 t,
-                "  <Layer index=\"{}\" opacity=\"{}\" hidden=\"{}\"/>",
+                "  <Layer index=\"{}\" opacity=\"{}\" hidden=\"{}\" blend=\"{}\" solo=\"{}\"/>",
                 i + 1,
                 c.opacidade,
-                c.oculta
+                c.oculta,
+                c.mescla.nome(),
+                c.solo
             );
         }
         for ((camada, coluna), c) in &self.clipes {
@@ -120,6 +127,15 @@ impl Projeto {
                     projeto.camadas[indice(&marca, "index", CAMADAS)?] = Camada {
                         opacidade: opacidade(&marca)?,
                         oculta: marca.logico("hidden")?,
+                        // Arquivos da 0.5.0 não têm os dois: valem os padrões.
+                        mescla: match marca.ler("blend") {
+                            Some(nome) => Mescla::de_nome(nome)?,
+                            None => Mescla::Add,
+                        },
+                        solo: match marca.ler("solo") {
+                            Some(_) => marca.logico("solo")?,
+                            None => false,
+                        },
                     };
                 }
                 ("Clip", false) if raiz => {
@@ -160,6 +176,8 @@ mod testes {
         p.camadas[2] = Camada {
             opacidade: 0.33,
             oculta: true,
+            mescla: Mescla::Multiply,
+            solo: true,
         };
         p.clipes = vec![
             (
@@ -194,6 +212,19 @@ mod testes {
     }
 
     #[test]
+    fn abre_arquivo_da_0_5_0() {
+        let antigo = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+            <OpenLumeComposition version=\"1\" opacity=\"0.5\">\n\
+            <Layer index=\"1\" opacity=\"0.8\" hidden=\"true\"/>\n\
+            <Clip layer=\"1\" column=\"2\" name=\"a\" path=\"/v/a.mp4\" loop=\"true\"/>\n\
+            </OpenLumeComposition>\n";
+        let p = Projeto::de_xml(antigo).unwrap();
+        assert_eq!(p.camadas[0].mescla, Mescla::Add);
+        assert!(p.camadas[0].oculta && !p.camadas[0].solo);
+        assert_eq!(p.clipes.len(), 1);
+    }
+
+    #[test]
     fn recusa_arquivo_invalido() {
         let bom = exemplo().xml();
         let cortado = &bom[..bom.len() - 30];
@@ -201,7 +232,9 @@ mod testes {
         let fora_da_grade = bom.replace("column=\"8\"", "column=\"9\"");
         let opacidade = bom.replace("opacity=\"0.75\"", "opacity=\"NaN\"");
         let versao = bom.replace("version=\"1\" opacity", "version=\"2\" opacity");
+        let mescla = bom.replace("blend=\"Multiply\"", "blend=\"Outro\"");
         for ruim in [
+            &mescla,
             "",
             "lixo",
             "<OpenLumeScreenSetup version=\"1\">",

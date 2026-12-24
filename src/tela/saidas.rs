@@ -124,11 +124,11 @@ impl Saidas {
             .ok()
     }
 
-    pub fn contar_em(&self, contador: Contador, cx: &mut Context<Principal>) {
+    pub fn contar_em(&self, contadores: Vec<Contador>, cx: &mut Context<Principal>) {
         if let Some(janela) = self.janelas.first() {
             janela
                 .handle
-                .update(cx, |saida, _, _| saida.contador = contador)
+                .update(cx, |saida, _, _| saida.contadores = contadores)
                 .ok();
         }
     }
@@ -401,11 +401,7 @@ impl Principal {
         let quadro = self
             .mapa
             .quadro_da_screen(screen, &self.quadro, self.apagao);
-        let contador = self
-            .no_ar
-            .as_ref()
-            .map(|a| a.reproducao.contador.clone())
-            .unwrap_or_default();
+        let contadores = self.contadores();
         let inicial = quadro.clone();
         let aberta = cx.open_window(opcoes, move |window, cx| {
             window.set_window_title(&titulo);
@@ -417,7 +413,7 @@ impl Principal {
             }
             cx.new(|_| Saida {
                 quadro: inicial,
-                contador,
+                contadores,
             })
         });
         cx.spawn(async move |principal, cx| {

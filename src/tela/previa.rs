@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Context, RenderImage};
+use gpui_kit::{Context, ImageId as RenderImageId, RenderImage};
 
 use super::{Principal, imagem};
+use crate::motor::mistura;
 use crate::motor::reproducao::{Passo, Reproducao};
 use crate::motor::video::{self, Info};
 
@@ -22,6 +23,9 @@ pub enum Fonte {
     /// O clipe selecionado é o que está no ar: repete o quadro do monitor,
     /// sem abrir outro decodificador.
     NoAr,
+    /// O selecionado está no ar numa camada que o monitor não mostra sozinha:
+    /// uma cópia reduzida dos quadros dela.
+    Camada(usize),
     Arquivo(PathBuf, Info),
 }
 
@@ -32,6 +36,8 @@ pub struct Previa {
     caminho: Option<PathBuf>,
     reproducao: Option<Reproducao>,
     pub imagem: Option<Arc<RenderImage>>,
+    /// Quadro da camada já copiado e quando.
+    copiado: Option<(RenderImageId, Instant)>,
 }
 
 impl Previa {
@@ -39,6 +45,7 @@ impl Previa {
     pub fn parar(&mut self, cx: &mut Context<Principal>) {
         self.caminho = None;
         self.reproducao = None;
+        self.copiado = None;
         if let Some(antiga) = self.imagem.take() {
             cx.drop_image(antiga, None);
         }
@@ -67,14 +74,14 @@ impl Principal {
         let Some(celula) = self.selecionado else {
             return Fonte::Parada;
         };
-        if self.no_ar.as_ref().is_some_and(|a| a.celula == celula) {
-            return Fonte::NoAr;
+        if self.ativo_em(celula).is_some() {
+            return if self.aparecendo() == [celula.0] {
+                Fonte::NoAr
+            } else {
+                Fonte::Camada(celula.0)
+            };
         }
-        if self
-            .proximo
-            .as_ref()
-            .is_some_and(|(a, _)| a.celula == celula)
-        {
+        if self.disparada(celula) {
             return Fonte::Parada;
         }
         match self.grade.ver(celula) {
@@ -86,20 +93,56 @@ impl Principal {
         }
     }
 
+    /// Prévia de um clipe no ar no meio da soma: reduz o quadro que a camada
+    /// já decodificou, sem outro decodificador.
+    fn copiar_camada(&mut self, camada: usize, cx: &mut Context<Self>) -> Option<Duration> {
+        if self.previa.caminho.is_some() {
+            self.previa.parar(cx);
+        }
+        let quadro = self.no_ar[camada].as_ref()?.quadro.clone()?;
+        let intervalo = Duration::from_secs(1) / FPS;
+        if let Some((id, quando)) = self.previa.copiado {
+            let passou = quando.elapsed();
+            if id == quadro.id || passou < intervalo {
+                return Some(
+                    intervalo
+                        .saturating_sub(passou)
+                        .max(Duration::from_millis(15)),
+                );
+            }
+        }
+        let tamanho = quadro.size(0);
+        let de = (tamanho.width.0 as u32, tamanho.height.0 as u32);
+        let para = video::caber(de.0, de.1, LIMITE);
+        let dados = mistura::reduzir(quadro.as_bytes(0)?, de, para);
+        if let Some(antiga) = std::mem::replace(&mut self.previa.imagem, imagem(para, dados)) {
+            cx.drop_image(antiga, None);
+        }
+        self.previa.copiado = Some((quadro.id, Instant::now()));
+        if !self.tocando() {
+            cx.notify();
+        }
+        Some(intervalo)
+    }
+
     /// Volta do relógio da prévia. Devolve quando chamar de novo, se ativa.
     pub(super) fn avancar_previa(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
-        let Fonte::Arquivo(caminho, info) = self.fonte_da_previa() else {
-            if self.previa.caminho.is_some() {
-                self.previa.parar(cx);
-                cx.notify();
+        let (caminho, info) = match self.fonte_da_previa() {
+            Fonte::Arquivo(caminho, info) => (caminho, info),
+            Fonte::Camada(camada) => return self.copiar_camada(camada, cx),
+            Fonte::Parada | Fonte::NoAr => {
+                if self.previa.caminho.is_some() || self.previa.copiado.is_some() {
+                    self.previa.parar(cx);
+                    cx.notify();
+                }
+                return None;
             }
-            return None;
         };
         if self.previa.caminho.as_ref() != Some(&caminho) {
             self.previa.parar(cx);
             cx.notify();
             // Um disparo em andamento tem a vez.
-            if self.proximo.is_some() {
+            if self.proximo.iter().any(Option::is_some) {
                 return None;
             }
             let tamanho = video::caber(info.largura, info.altura, LIMITE);
@@ -118,11 +161,7 @@ impl Principal {
                 }
                 // Com o vídeo no ar, o monitor já redesenha a janela: a prévia
                 // pega carona e não rouba desenho da saída.
-                let tocando = self
-                    .no_ar
-                    .as_ref()
-                    .is_some_and(|a| !a.reproducao.pausado() && !a.reproducao.terminou());
-                if !tocando {
+                if !self.tocando() {
                     cx.notify();
                 }
             }

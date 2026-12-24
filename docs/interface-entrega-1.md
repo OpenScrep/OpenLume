@@ -4,7 +4,7 @@ Feita a partir da especificação escrita (`especificacao-interface.md`, critér
 
 - Item 7.1: opção (a), decidida pelo fundador. Mesma organização da especificação, com cores e logo próprios; DF01 não se aplica.
 - Motor e tela em módulos separados (`src/motor/`, `src/tela/`).
-- Um vídeo ativo: outra camada substitui. O quadro anterior fica até o primeiro do novo.
+- Uma camada toca um clipe; as camadas se somam (antes do lote 2, outra camada substituía). O quadro anterior fica até o primeiro do novo.
 - Estado nunca só por cor: no ar tem borda cheia, faixa preenchida e ▶; selecionado tem borda tracejada; erro tem ⚠ e texto.
 - Divisão padrão mostra as 3 camadas; a grade ocupa no máximo 55% da altura livre.
 - Aviso de erro sobreposto no rodapé, para a grade não mudar de lugar.

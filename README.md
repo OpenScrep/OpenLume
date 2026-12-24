@@ -2,7 +2,7 @@
 
 O projeto está em fase inicial.
 
-Hoje o aplicativo tem a primeira entrega da interface: grade de clipes (3 camadas por 8 colunas), monitores, opacidade, play/pause/loop, navegador de arquivos, apagão e saída em tela cheia numa segunda tela. Toca um vídeo por vez. Há mapeamento de saída em **Output > Advanced** (screens, slices, máscaras, warp pelos 4 cantos e presets; veja [docs/advanced-output.md](docs/advanced-output.md)). Ainda não há áudio, mistura nem efeitos; o que não funciona aparece em cinza. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
+Hoje o aplicativo tem a primeira entrega da interface: grade de clipes (3 camadas por 8 colunas), monitores, opacidade, play/pause/loop, navegador de arquivos, apagão e saída em tela cheia numa segunda tela. As três camadas tocam juntas, somadas de baixo para cima, com modo de mescla e solo por camada. Há mapeamento de saída em **Output > Advanced** (screens, slices, máscaras, warp pelos 4 cantos e presets; veja [docs/advanced-output.md](docs/advanced-output.md)). Ainda não há áudio, transições nem efeitos; o que não funciona aparece em cinza. Os requisitos e o plano de funcionalidades estão em [docs/](docs/).
 
 Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GPUI Kit](https://github.com/longbridge/gpui-kit) (versão fixada em 1.1.0).
 
@@ -20,11 +20,21 @@ Feito em Rust com [GPUI](https://github.com/zed-industries/gpui) por meio do [GP
 | Ctrl+Shift+D | desliga a saída |
 | Delete | limpa o clipe selecionado |
 
-Disparar um clipe em outra camada substitui o que está no ar. Cada clipe toca em repetição até o **Loop** ser desligado. Não há áudio. Se um arquivo não puder ser aberto, o que está no ar continua e o erro aparece na janela. O idioma (português ou inglês), a largura dos painéis e a divisão da grade ficam salvos; a grade de clipes é salva na composição (veja abaixo).
+### Camadas
+
+Cada camada toca o próprio clipe, e a saída é a soma delas, de baixo (Layer 1) para cima, sobre preto. Disparar um clipe só troca o da camada dele. O título da coluna dispara todos os clipes dela; camada sem clipe naquela coluna continua como está.
+
+- **X** tira o clipe da camada, **B** esconde a camada, **V** ajusta a opacidade e **S** mostra só aquela camada (um solo por vez). Com **S** e **B** na mesma camada, a saída fica preta.
+- **Add ▾** escolhe a mescla: **Add** (padrão, soma a luz; o preto some), **Alpha** (cobre o que está abaixo, conforme a opacidade), **Screen** (clareia) e **Multiply** (escurece; sozinha sobre o fundo preto, fica preta).
+- **X** e **B** da composição e o apagão valem para tudo.
+
+A soma é feita na CPU. Com uma camada só aparecendo não há soma, e o quadro vai direto para a tela. Medições em [docs/camadas-medicao.md](docs/camadas-medicao.md).
+
+Cada clipe toca em repetição até o **Loop** ser desligado. Não há áudio. Se um arquivo não puder ser aberto, o que está no ar continua e o erro aparece na janela. O idioma (português ou inglês), a largura dos painéis e a divisão da grade ficam salvos; a grade de clipes é salva na composição (veja abaixo).
 
 ### Composição
 
-O menu **Composition** tem **New** (Ctrl+N), **Open** (Ctrl+O), **Save** (Ctrl+S) e **Save As** (Ctrl+Shift+S), como no Resolume (no Mac, ⌘). A composição é um arquivo `.olcomp` com os vídeos de cada quadrado (caminho, nome e repetição) e a opacidade e o **B** de cada camada. Os vídeos não são copiados para dentro dela. O preset do Advanced Output é salvo à parte.
+O menu **Composition** tem **New** (Ctrl+N), **Open** (Ctrl+O), **Save** (Ctrl+S) e **Save As** (Ctrl+Shift+S), como no Resolume (no Mac, ⌘). A composição é um arquivo `.olcomp` com os vídeos de cada quadrado (caminho, nome e repetição) e a opacidade, o **B**, o **S** e a mescla de cada camada. Composições salvas pela 0.5.0 abrem normalmente; a 0.5.0 não garante abrir as salvas por esta versão. Os vídeos não são copiados para dentro dela. O preset do Advanced Output é salvo à parte.
 
 - A última composição salva ou aberta volta ao abrir o programa.
 - Vídeo ausente ou estragado continua na grade, marcado **⚠ indisponível**; clicar na miniatura tenta de novo.

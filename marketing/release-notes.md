@@ -33,15 +33,15 @@ O pacote **não inclui o ffmpeg**: instale-o (passo abaixo), senão o app abre m
 
 ### 4. A tela que já toca (passo a passo)
 1. Arraste um vídeo (MP4) para um quadrado da grade. Aparece a miniatura. A aba **Files**, à direita, também serve: arraste o arquivo de lá.
-2. Clique na **miniatura** para colocar no ar. Clicar no **nome** só seleciona. **Column 1** a **Column 8** disparam a coluna.
+2. Clique na **miniatura** para colocar no ar. Clicar no **nome** só seleciona. **Column 1** a **Column 8** disparam todos os clipes da coluna, cada um na sua camada.
 3. Ligue o projetor ou segundo monitor e clique em **Saída na segunda tela** (com uma tela só, **Saída em janela**).
 4. **Espaço** liga e desliga o apagão. **Esc** encerra a saída. **F**, na janela de saída, alterna a tela cheia.
-5. **X** tira o clipe do ar na camada, **B** esconde a camada e a barra **V** ajusta a opacidade (botão direito volta a 100%).
+5. **X** tira o clipe do ar na camada, **B** esconde a camada, **S** mostra só ela, a barra **V** ajusta a opacidade (botão direito volta a 100%) e **Add ▾** escolhe a mescla (Add, Alpha, Screen ou Multiply).
 6. **Abrir vídeo**, arrastar para fora da grade ou `openlume video.mp4` carregam e já tocam.
 7. Clique no **nome** de um clipe: ele roda no **Preview Monitor** sem ir ao ar.
 8. **Ctrl+S** salva a composição (grade e ajustes das camadas). Feche e abra o programa: ela volta. **Ctrl+N** começa uma nova e **Ctrl+O** abre outra.
 
-**Toca um vídeo por vez:** disparar um clipe em outra camada substitui o que está no ar. O que aparece em cinza ainda não está disponível.
+**Camadas somadas:** os vídeos das três camadas tocam juntos, de baixo (Layer 1) para cima; disparar um clipe só troca o da camada dele. Somar vídeos pesa no processador: em máquina fraca, use 720p. O que aparece em cinza ainda não está disponível.
 
 ### 5. Advanced Output (mapeamento)
 Abra **Output > Advanced** para mapear a imagem: screens, slices, máscaras, warp pelos 4 cantos, test card e presets. Projetor desconectado suspende a saída e ela volta ao reconectar; depois de **Ctrl+Shift+D**, só religa quando você pedir.

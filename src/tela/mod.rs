@@ -2,6 +2,7 @@
 
 mod areas;
 pub mod avancado;
+mod camadas;
 mod menu;
 mod previa;
 mod projeto;
@@ -13,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, SelectAll};
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::{
@@ -23,10 +24,11 @@ use gpui_kit::{
 
 use crate::config::Config;
 use crate::motor::composicao::{CAMADAS, COLUNAS, Celula, Grade, listar_pasta};
+use crate::motor::mistura::Mescla;
 use crate::motor::projeto::{Projeto, e_composicao};
-use crate::motor::reproducao::{Passo, Reproducao};
 use crate::motor::telas;
 use crate::motor::video::{self, Erro, Info};
+use camadas::{Ativo, Mistura};
 use previa::Previa;
 use projeto::Depois;
 use saida::Quadro;
@@ -54,12 +56,6 @@ struct ArquivoNaPrevia {
     miniatura: Option<Arc<RenderImage>>,
 }
 
-/// O clipe no ar, ou o que está sendo preparado para entrar.
-struct Ativo {
-    celula: Celula,
-    reproducao: Reproducao,
-}
-
 /// Opções vindas da linha de comando.
 pub struct Partida {
     pub arquivo: Option<PathBuf>,
@@ -72,14 +68,19 @@ pub struct Principal {
     grade: Grade<Clipe>,
     /// Pedido de carga mais recente de cada célula.
     cargas: [[u64; COLUNAS]; CAMADAS],
-    no_ar: Option<Ativo>,
-    proximo: Option<(Ativo, Instant)>,
+    /// O clipe no ar e o que está entrando, em cada camada.
+    no_ar: [Option<Ativo>; CAMADAS],
+    proximo: [Option<(Ativo, Instant)>; CAMADAS],
+    mesclas: [Mescla; CAMADAS],
+    /// Camada isolada (S).
+    solo: Option<usize>,
+    mistura: Mistura,
     selecionado: Option<Celula>,
     ocultas: [bool; CAMADAS],
     opacidades: [f32; CAMADAS],
     opacidade_composicao: f32,
     apagao: bool,
-    /// Último quadro decodificado e o que o monitor de saída mostra.
+    /// Último quadro da saída e o que o monitor de saída mostra.
     quadro: Quadro,
     monitor: Quadro,
     mapa: saidas::Saidas,
@@ -104,9 +105,9 @@ pub struct Principal {
     perguntando: bool,
     /// Há uma pergunta desenhada sobre a janela: o mouse não passa.
     bloqueada: bool,
-    /// Conta os disparos: um exame que termina depois de outro disparo (ou de
-    /// tirar a camada do ar) não entra na saída.
-    disparos: u64,
+    /// Conta os disparos de cada camada: um exame que termina depois de outro
+    /// disparo nela (ou de tirá-la do ar) não entra na saída.
+    disparos: [u64; CAMADAS],
     aba_camada: bool,
     ajuda_aberta: bool,
     /// Texto do painel de ajuda para o controle sob o ponteiro (pt, en).
@@ -180,8 +181,11 @@ impl Principal {
             config: Config::ler(),
             grade: Grade::default(),
             cargas: [[0; COLUNAS]; CAMADAS],
-            no_ar: None,
-            proximo: None,
+            no_ar: Default::default(),
+            proximo: Default::default(),
+            mesclas: Default::default(),
+            solo: None,
+            mistura: Mistura::default(),
             selecionado: None,
             ocultas: [false; CAMADAS],
             opacidades: [1.; CAMADAS],
@@ -205,7 +209,7 @@ impl Principal {
             titulo: "OpenLume".into(),
             perguntando: false,
             bloqueada: false,
-            disparos: 0,
+            disparos: [0; CAMADAS],
             aba_camada: false,
             ajuda_aberta: false,
             ajuda: None,
@@ -247,8 +251,8 @@ impl Principal {
     }
 
     pub fn parar_tudo(&mut self) {
-        self.no_ar = None;
-        self.proximo = None;
+        self.no_ar = Default::default();
+        self.proximo = Default::default();
         self.previa = Previa::default();
     }
 
@@ -297,9 +301,9 @@ impl Principal {
         // Na medição a miniatura não é gerada, para não pesar na conta.
         let com_miniatura = self.medicao.is_none();
         if tocar {
-            self.disparos += 1;
+            self.disparos[camada] += 1;
         }
-        let pedido = self.disparos;
+        let pedido = self.disparos[camada];
         cx.spawn_in(window, async move |principal, cx| {
             let tarefa = cx.background_spawn(async move {
                 let info = video::examinar(&caminho)?;
@@ -334,7 +338,7 @@ impl Principal {
                             p.aviso = None;
                             let antigo = p.grade.trocar(celula, Some(clipe));
                             p.soltar_miniatura(antigo, cx);
-                            if tocar && p.disparos == pedido {
+                            if tocar && p.disparos[camada] == pedido {
                                 p.disparar(celula, window, cx);
                             }
                         }
@@ -362,7 +366,7 @@ impl Principal {
         };
         self.cargas[camada][coluna] += 1;
         let carga = self.cargas[camada][coluna];
-        let pedido = self.disparos;
+        let pedido = self.disparos[camada];
         cx.spawn_in(window, async move |principal, cx| {
             let resultado = cx
                 .background_spawn(async move {
@@ -391,7 +395,7 @@ impl Principal {
                             if voltou {
                                 p.aviso = None;
                             }
-                            if tocar && p.disparos == pedido {
+                            if tocar && p.disparos[camada] == pedido {
                                 p.disparar(celula, window, cx);
                             }
                         }
@@ -456,54 +460,6 @@ impl Principal {
         self.carregar(caminho, celula, true, window, cx);
     }
 
-    /// Limite de decodificação: o maior monitor.
-    fn limite(&self) -> (u32, u32) {
-        self.telas
-            .iter()
-            .map(|t| t.pixels)
-            .max_by_key(|(l, a)| u64::from(*l) * u64::from(*a))
-            .unwrap_or((1920, 1080))
-    }
-
-    /// Põe o clipe no ar. O anterior continua até o primeiro quadro do novo.
-    fn disparar(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
-        self.atualizar_telas(window, cx);
-        let limite = self.limite();
-        self.disparos += 1;
-        let Some(clipe) = self.grade.ver(celula) else {
-            return;
-        };
-        let Some(info) = clipe.info.clone() else {
-            // Ausente ou ainda não examinado: tenta de novo e toca.
-            self.selecionado = Some(celula);
-            self.completar(celula, true, window, cx);
-            return;
-        };
-        let tamanho = video::caber(info.largura, info.altura, limite);
-        // A prévia sai da frente antes do disparo.
-        self.previa.parar(cx);
-        let Some(clipe) = self.grade.ver(celula) else {
-            return;
-        };
-        let pedido = Instant::now();
-        match Reproducao::iniciar(&clipe.caminho, info, tamanho, clipe.repetir) {
-            Ok(reproducao) => {
-                self.selecionado = Some(celula);
-                self.fechar_previa_arquivo(cx);
-                self.proximo = Some((Ativo { celula, reproducao }, pedido));
-                self.sincronizar_fader_camada(window, cx);
-            }
-            Err(erro) => self.avisar(erro, cx),
-        }
-        cx.notify();
-    }
-
-    fn disparar_coluna(&mut self, coluna: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(celula) = self.grade.da_coluna(coluna) {
-            self.disparar(celula, window, cx);
-        }
-    }
-
     fn selecionar(&mut self, celula: Celula, window: &mut Window, cx: &mut Context<Self>) {
         self.selecionado = Some(celula);
         self.fechar_previa_arquivo(cx);
@@ -518,34 +474,8 @@ impl Principal {
         }
     }
 
-    fn ejetar(&mut self, camada: usize, cx: &mut Context<Self>) {
-        self.disparos += 1;
-        if self
-            .proximo
-            .as_ref()
-            .is_some_and(|(a, _)| a.celula.0 == camada)
-        {
-            self.proximo = None;
-        }
-        if self.no_ar.as_ref().is_some_and(|a| a.celula.0 == camada) {
-            self.tirar_do_ar(cx);
-        }
-        cx.notify();
-    }
-
-    fn tirar_do_ar(&mut self, cx: &mut Context<Self>) {
-        self.no_ar = None;
-        self.quadro = Quadro::default();
-        self.publicar(cx);
-    }
-
     fn limpar(&mut self, celula: Celula, cx: &mut Context<Self>) {
-        if self.no_ar.as_ref().is_some_and(|a| a.celula == celula)
-            || self
-                .proximo
-                .as_ref()
-                .is_some_and(|(a, _)| a.celula == celula)
-        {
+        if self.disparada(celula) {
             self.ejetar(celula.0, cx);
         }
         self.cargas[celula.0][celula.1] += 1;
@@ -572,6 +502,14 @@ impl Principal {
             }
         });
         campo.focus_handle(cx).focus(window, cx);
+        // Nome antigo selecionado: digitar substitui. Espera o campo ser
+        // desenhado para a ação chegar nele.
+        // São dois quadros: o primeiro retorno vem antes de o campo aparecer.
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |_, window, cx| {
+                window.dispatch_action(Box::new(SelectAll), cx);
+            });
+        });
         self.selecionado = Some(celula);
         self.renomeando = Some((celula, campo, assinatura));
         cx.notify();
@@ -597,14 +535,14 @@ impl Principal {
     fn celula_do_painel(&self) -> Option<Celula> {
         self.selecionado
             .filter(|&c| self.grade.ver(c).is_some())
-            .or_else(|| self.no_ar.as_ref().map(|a| a.celula))
+            .or_else(|| self.principal().map(|a| a.celula))
     }
 
     fn tocar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(celula) = self.celula_do_painel() else {
             return;
         };
-        match &mut self.no_ar {
+        match &mut self.no_ar[celula.0] {
             Some(a) if a.celula == celula && !a.reproducao.terminou() => {
                 a.reproducao.pausar(false);
             }
@@ -614,9 +552,9 @@ impl Principal {
     }
 
     fn pausar(&mut self, cx: &mut Context<Self>) {
-        let celula = self.celula_do_painel();
-        if let Some(a) = &mut self.no_ar
-            && Some(a.celula) == celula
+        if let Some(celula) = self.celula_do_painel()
+            && let Some(a) = &mut self.no_ar[celula.0]
+            && a.celula == celula
         {
             a.reproducao.pausar(true);
         }
@@ -632,8 +570,8 @@ impl Principal {
         };
         clipe.repetir = !clipe.repetir;
         let repetir = clipe.repetir;
-        let proximo = self.proximo.as_mut().map(|(a, _)| a);
-        for ativo in self.no_ar.as_mut().into_iter().chain(proximo) {
+        let proximo = self.proximo[celula.0].as_mut().map(|(a, _)| a);
+        for ativo in self.no_ar[celula.0].as_mut().into_iter().chain(proximo) {
             if ativo.celula == celula {
                 ativo.reproducao.repetir(repetir);
             }
@@ -675,7 +613,18 @@ impl Principal {
 
     fn alternar_oculta(&mut self, camada: usize, cx: &mut Context<Self>) {
         self.ocultas[camada] = !self.ocultas[camada];
-        self.publicar(cx);
+        self.camadas_mudaram(cx);
+    }
+
+    /// S: só a camada aparece. De novo na mesma, todas voltam.
+    fn alternar_solo(&mut self, camada: usize, cx: &mut Context<Self>) {
+        self.solo = (self.solo != Some(camada)).then_some(camada);
+        self.camadas_mudaram(cx);
+    }
+
+    fn mesclar(&mut self, camada: usize, mescla: Mescla, cx: &mut Context<Self>) {
+        self.mesclas[camada] = mescla;
+        self.camadas_mudaram(cx);
     }
 
     fn alternar_apagao(&mut self, cx: &mut Context<Self>) {
@@ -683,164 +632,34 @@ impl Principal {
         self.publicar(cx);
     }
 
-    /// Opacidade final do que está no ar.
-    fn opacidade(&self) -> f32 {
-        match &self.no_ar {
-            Some(a) if !self.apagao && !self.ocultas[a.celula.0] => {
-                self.opacidades[a.celula.0] * self.opacidade_composicao
-            }
-            _ => 0.,
-        }
-    }
-
-    /// Manda o quadro atual para a saída e para o monitor.
-    fn publicar(&mut self, cx: &mut Context<Self>) {
-        self.quadro.opacidade = self.opacidade();
-        self.distribuir(cx);
-        self.monitor = self.quadro.clone();
-        cx.notify();
-        self.soltar_imagens_antigas(cx);
-    }
-
-    /// Sem isto o atlas do GPUI guardaria um quadro novo a cada atualização.
-    fn soltar_imagens_antigas(&mut self, cx: &mut Context<Self>) {
-        let no_monitor = self.monitor.imagem.clone();
-        let atual = self.quadro.imagem.clone();
-        let mapa = &self.mapa;
-        let mut antigas = Vec::new();
-        self.imagens.retain(|imagem| {
-            let em_uso = [&no_monitor, &atual]
-                .into_iter()
-                .flatten()
-                .chain(mapa.imagens_em_uso())
-                .any(|a| a.id == imagem.id);
-            if !em_uso {
-                antigas.push(imagem.clone());
-            }
-            em_uso
-        });
-        for imagem in antigas {
-            cx.drop_image(imagem, None);
-        }
-    }
-
-    /// Recebe um quadro novo do clipe no ar.
-    fn mostrar(&mut self, dados: Vec<u8>, cx: &mut Context<Self>) {
-        let Some(ativo) = &self.no_ar else {
-            return;
-        };
-        // Com a saída aberta, o monitor cai para cerca de 10 fps e deixa o
-        // desenho para quem o público vê.
-        let passo = ((ativo.reproducao.info.fps / 10.0).round() as u64).max(1);
-        let Some(imagem) = imagem(ativo.reproducao.tamanho, dados) else {
-            return;
-        };
-        self.numero += 1;
-        self.imagens.push(imagem.clone());
-        self.quadro = Quadro {
-            imagem: Some(imagem),
-            numero: self.numero,
-            opacidade: self.opacidade(),
-            composicao: true,
-        };
-        let com_saida = self.distribuir(cx);
-        if !com_saida || self.numero >= self.monitor.numero + passo {
-            self.monitor = self.quadro.clone();
-            cx.notify();
-        }
-        self.soltar_imagens_antigas(cx);
-    }
-
     /// Avança o vídeo. Devolve quanto esperar até a próxima chamada.
     pub fn avancar(&mut self, cx: &mut Context<Self>) -> Duration {
+        self.receber_mistura(cx);
         self.receber_mapa(cx);
         let mut espera = self.tocar_relogio(cx);
         if let Some(previa) = self.avancar_previa(cx) {
             espera = espera.min(previa);
         }
         // Com um quadro sendo mapeado, volta logo para buscá-lo.
-        if self.mapa.pendente() {
+        if self.mapa.pendente() || self.mistura_pendente() {
             espera.min(Duration::from_millis(2))
         } else {
             espera
         }
     }
 
-    fn tocar_relogio(&mut self, cx: &mut Context<Self>) -> Duration {
-        const POUCO: Duration = Duration::from_millis(2);
-        let agora = Instant::now();
-        if self.mapa.abrindo() {
-            return POUCO;
-        }
-        if let Some((segundos, aberto_em)) = self.medicao {
-            match self.no_ar.as_ref().and_then(|a| a.reproducao.inicio) {
-                Some(inicio) if (agora - inicio).as_secs_f64() >= segundos => {
-                    self.concluir_medicao(cx);
-                }
-                None if agora - aberto_em > ESPERA_PRIMEIRO_QUADRO => {
-                    self.falhar("Nenhum quadro foi exibido.".into(), cx);
-                }
-                _ => {}
-            }
-        }
-
-        // Clipe disparado: entra quando o primeiro quadro chega.
-        if let Some((ativo, pedido)) = &mut self.proximo {
-            let pedido = *pedido;
-            match ativo.reproducao.avancar(agora) {
-                Passo::Quadro(dados) => {
-                    if std::env::var_os("OPENLUME_LOG").is_some() {
-                        eprintln!("disparo_ms={}", pedido.elapsed().as_millis());
-                    }
-                    self.no_ar = self.proximo.take().map(|(a, _)| a);
-                    // Na medição, a saída abre com o vídeo já pronto.
-                    self.mostrar(dados, cx);
-                    if std::mem::take(&mut self.abrir_saida_ao_tocar) {
-                        self.abrir_saida(None, cx);
-                    }
-                    cx.notify();
-                    return POUCO;
-                }
-                Passo::Falhou(erro) => {
-                    self.proximo = None;
-                    self.parou(erro, cx);
-                }
-                Passo::Nada => {}
-            }
-        }
-
-        let esperando = self.proximo.is_some();
-        let Some(ativo) = &mut self.no_ar else {
-            return if esperando {
-                POUCO
-            } else {
-                Duration::from_millis(30)
-            };
+    fn conferir_medicao(&mut self, agora: Instant, cx: &mut Context<Self>) {
+        let Some((segundos, aberto_em)) = self.medicao else {
+            return;
         };
-        match ativo.reproducao.avancar(agora) {
-            Passo::Quadro(dados) => {
-                let terminou = ativo.reproducao.terminou();
-                let vence = ativo.reproducao.proximo().unwrap_or(agora);
-                self.mostrar(dados, cx);
-                if terminou {
-                    cx.notify();
-                }
-                if esperando {
-                    POUCO
-                } else {
-                    vence
-                        .saturating_duration_since(Instant::now())
-                        .max(POUCO / 2)
-                }
+        match self.principal().and_then(|a| a.reproducao.inicio) {
+            Some(inicio) if (agora - inicio).as_secs_f64() >= segundos => {
+                self.concluir_medicao(cx);
             }
-            Passo::Falhou(erro) => {
-                // Só o que falhou sai do ar; um disparo já pedido continua.
-                self.tirar_do_ar(cx);
-                self.parou(erro, cx);
-                POUCO
+            None if agora - aberto_em > ESPERA_PRIMEIRO_QUADRO => {
+                self.falhar("Nenhum quadro foi exibido.".into(), cx);
             }
-            Passo::Nada if ativo.reproducao.pausado() && !esperando => Duration::from_millis(15),
-            Passo::Nada => POUCO,
+            _ => {}
         }
     }
 
@@ -857,7 +676,7 @@ impl Principal {
     }
 
     fn concluir_medicao(&mut self, cx: &mut Context<Self>) {
-        let Some(Ativo { reproducao, .. }) = &self.no_ar else {
+        let Some(Ativo { reproducao, .. }) = self.principal() else {
             return;
         };
         let agora = Instant::now();

@@ -40,6 +40,8 @@ impl Principal {
             camadas: std::array::from_fn(|i| Camada {
                 opacidade: self.opacidades[i],
                 oculta: self.ocultas[i],
+                mescla: self.mesclas[i],
+                solo: self.solo == Some(i),
             }),
             clipes,
         }
@@ -75,8 +77,7 @@ impl Principal {
         }
         self.terminar_renome(true, cx);
         // Nova e Abrir tiram da saída o que está tocando.
-        let apaga_a_saida = matches!(depois, Depois::Nova | Depois::Abrir(_))
-            && (self.no_ar.is_some() || self.proximo.is_some());
+        let apaga_a_saida = matches!(depois, Depois::Nova | Depois::Abrir(_)) && self.algo_no_ar();
         if self.alterada() {
             let detalhe = if apaga_a_saida {
                 self.t(
@@ -448,11 +449,10 @@ impl Principal {
     /// Troca a grade e os ajustes. Os vídeos são examinados em segundo plano.
     fn aplicar(&mut self, projeto: Projeto, window: &mut Window, cx: &mut Context<Self>) {
         self.renomeando = None;
-        self.proximo = None;
         self.selecionado = None;
         self.fechar_previa_arquivo(cx);
         self.previa.parar(cx);
-        self.tirar_do_ar(cx);
+        self.ejetar_tudo(cx);
         // Exames ainda em andamento deixam de valer.
         for carga in self.cargas.iter_mut().flatten() {
             *carga += 1;
@@ -470,8 +470,10 @@ impl Principal {
         for (camada, ajuste) in projeto.camadas.iter().enumerate() {
             self.opacidades[camada] = ajuste.opacidade;
             self.ocultas[camada] = ajuste.oculta;
+            self.mesclas[camada] = ajuste.mescla;
             self.faders[camada].update(cx, |s, cx| s.set_value(ajuste.opacidade, window, cx));
         }
+        self.solo = projeto.camadas.iter().position(|c| c.solo);
         self.sincronizar_fader_camada(window, cx);
         for (celula, clipe) in &projeto.clipes {
             self.grade.trocar(
