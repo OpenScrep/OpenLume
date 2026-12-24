@@ -114,6 +114,7 @@ try {
     Teclas '{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}' '10-layer2-ignora'
     Rajada 658 66 'troca-com-ignore'
     Captura '11-coluna4-com-ignore'; Ritmo 'ignore'
+    Teclas '^s' '12-salva'
     Fechar
 }
 finally {
