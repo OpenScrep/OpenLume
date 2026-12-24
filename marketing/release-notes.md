@@ -73,11 +73,20 @@ Se algo falhar, diga o sistema, o tamanho das telas e o que você fez antes.
 
 **Atenção:** **Ctrl+N** ou abrir outra composição tira do ar o vídeo que está tocando. O programa pede confirmação antes.
 
+### 8. Como testar as camadas
+1. Coloque um vídeo em cada uma das três camadas, na mesma coluna, e clique no título da coluna: os três tocam juntos.
+2. Em **Add ▾**, experimente **Add**, **Alpha**, **Screen** e **Multiply**. **S** mostra só aquela camada.
+3. Clique numa coluna com um quadrado vazio: a camada desse quadrado sai do ar quando os clipes novos entram.
+4. Ligue **Ignore Column Trigger** numa camada (marcada com ⊘) e troque de coluna: ela não muda.
+
+Composições salvas pela 0.5.0 abrem normalmente; a 0.5.0 não garante abrir as salvas por esta versão.
+
 ### Formatos e limites
+- **Desempenho:** com 3 vídeos 1080p num computador sem placa de vídeo, a saída cai para 4 a 8 quadros por segundo (medido em Linux, máquina virtual). Nesse caso, prefira 720p.
 - Testes de vídeo com material sintético, em máquinas virtuais sem placa de vídeo.
 - A fluidez pode ficar abaixo da do arquivo, principalmente sem placa de vídeo. Nos testes sem placa, esta interface ficou mais pesada que a versão anterior.
 - **Disparo do clipe:** pode levar mais que os 0,2 s planejados (cerca de 0,3 s nos testes sem placa de vídeo). Esta versão ainda não atende essa meta.
 - Em tela 1366×768 com escala de 150%, é preciso rolar a grade para ver a camada 1.
 - Não há áudio.
-- Windows: testes automáticos, abertura do programa e da janela Advanced Output, salvar uma composição, fechar e reabrir, Preview Monitor em movimento e as confirmações de substituir arquivo e de **New** com clipe no ar, conferidos em máquina virtual (1024x768). **Não testado no Windows:** uso completo (inclusive mapeamento com vídeo), a janela de abrir arquivo (**Ctrl+O**), vídeo indisponível e arrastar um `.olcomp`. **Não testado:** segunda tela, projetor real, GPU (placa de vídeo) e Wayland.
+- Windows: testes automáticos, três camadas 720p tocando juntas, mesclas, Solo, coluna com quadrado vazio, Ignore Column Trigger, salvar, fechar e reabrir a composição e abrir a janela Advanced Output, conferidos em máquina virtual (1024x768). **Não testado no Windows:** 1080p, uso completo (inclusive mapeamento com vídeo), a janela de abrir arquivo (**Ctrl+O**), vídeo indisponível e arrastar um `.olcomp`. **Não testado:** segunda tela, projetor real, GPU (placa de vídeo) e Wayland.
 - No Linux, o botão **Abrir vídeo** usa o `xdg-desktop-portal`, presente nos ambientes de trabalho comuns. Sem ele, arraste o arquivo ou use a linha de comando.
